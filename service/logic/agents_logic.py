@@ -97,7 +97,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     
     agent_hy = OpenAIAgent_HY(
             base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-            api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
+            api_key="",
             model="kimi-k2",
             function_map=None
         )
@@ -107,7 +107,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     # 初始化Agent[7](@ref)
     agent_hq = OpenAIAgent_HQ(
         base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-        api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
+        api_key="",
         model="kimi-k2",
         function_map=function_map
     )
