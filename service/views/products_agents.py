@@ -1,0 +1,89 @@
+from fastapi import HTTPException
+
+from fastapi import Request  # 导入Request（新增）
+
+from db.async_db_operations import get_browse_data_orm
+from dto.schemas import HuoQuAgentsRequest
+from service.logic import agents_logic
+from utils.error_code import ErrorCode
+from utils.logger import logger
+from utils.reply import reply
+
+
+
+# route
+# 分类排序
+async def huoqu_recomment_products(request: Request, req: HuoQuAgentsRequest):
+    """处理商品排序请求"""
+    try:
+        logger.info("======按照 分类 进行商品排序=======")
+        # 1. 从请求参数中获取数据（已自动校验类型）
+        salesman_id = req.salesman_id
+        # 业务员经纬度-经度
+        salesman_longitude = req.salesman_longitude
+        # 业务员经纬度-纬度
+        salesman_latitude = req.salesman_latitude
+        # 搜索提示词
+        keyword = req.keyword
+
+        # 2. 调用排序逻辑（将参数传递给业务层）
+        result = await agents_logic.huoqu_generate_products_agent(
+            saleman_id=salesman_id,
+            salesman_longitude=salesman_longitude,
+            salesman_latitude=salesman_latitude,
+            keyword=keyword
+        )
+        # 如果result为空那么就返回错误
+        if not result:
+            return reply(ErrorCode.INTERNAL_ERROR,"暂无返回数据，请走默认逻辑",data={"products": []})
+        # 3. 返回结果
+        return reply(data={"products": result})
+
+    except Exception as e:
+        logger.error(f"排序失败：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"排序失败：{str(e)}")
+
+
+# 根据关键词排序
+async def huoya_recomment_products(req: HuoQuAgentsRequest):
+    """处理商品排序请求"""
+    try:
+        # 1. 从请求参数中获取数据（已自动校验类型）
+        salesman_id = req.salesman_id
+        # 业务员的位置数据
+        salesman_longitude = req.salesman_longitude
+        salesman_latitude = req.salesman_latitude
+        # 搜索关键词
+        keyword = req.keyword
+        page_num = req.page_num or 1  # 默认为第1页
+        page_size = req.page_size or 10  # 默认为10条/页
+        # 对参数进行校验：如果keyword里面有有特殊字符，则返回错误
+
+        result = await agents_logic.huoya_generate_products_agent(
+            saleman_id=salesman_id,
+            salesman_longitude=salesman_longitude,
+            salesman_latitude=salesman_latitude,
+            keyword=keyword
+        )
+        # 如果result为空那么就返回错误
+        if not result:
+            return reply(ErrorCode.INTERNAL_ERROR, "暂无返回数据，请走默认逻辑", data={"products": []})
+        # 3. 返回结果
+        return reply(data={"products": result})
+
+    except Exception as e:
+        logger.error(f"排序失败：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"排序失败：{str(e)}")
+
+
+# 测试接口
+async def test(req: HuoQuAgentsRequest):
+    """处理商品佣金请求"""
+    logger.info("测试接口")
+    try:
+        # 1. 从请求参数中获取数据（已自动校验类型）
+        salesman_id = req.salesman_id
+        result = await get_browse_data_orm(salesman_id, 30)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"获取商品佣金失败：{str(e)}")
+    return reply(data={"测试结果": result})
