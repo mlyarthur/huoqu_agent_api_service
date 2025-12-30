@@ -41,7 +41,7 @@ if __name__ == '__main__':
     uvicorn.run(
         "main:app",
         host="0.0.0.0",
-        port=8000,
+        port=12345,
         workers=workers,  # Windows下使用单进程，Linux下使用多进程
         # loop="uvloop",  # Windows不支持uvloop，使用默认事件循环
         reload=False,  # 生产模式关闭热重载

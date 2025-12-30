@@ -1,0 +1,5 @@
+# 传递空 JSON 请求体，满足接口 body 必传要求，同时保留打字机效果
+curl -X POST "http://127.0.0.1:12345/agents/huoya_stream" ^
+  -H "Content-Type: application/json" ^
+  -d "{}" ^
+  -N -s

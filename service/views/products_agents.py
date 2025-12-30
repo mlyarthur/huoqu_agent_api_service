@@ -5,11 +5,12 @@ from fastapi import Request  # 导入Request（新增）
 from db.async_db_operations import get_browse_data_orm
 from dto.schemas import HuoQuAgentsRequest
 from service.logic import agents_logic
+from service.logic.stream_out_demo import llm_stream_generator
 from utils.error_code import ErrorCode
 from utils.logger import logger
 from utils.reply import reply
 
-
+from fastapi.responses import StreamingResponse
 
 # route
 # 分类排序
@@ -43,7 +44,33 @@ async def huoqu_recomment_products(request: Request, req: HuoQuAgentsRequest):
         logger.error(f"排序失败：{str(e)}")
         raise HTTPException(status_code=500, detail=f"排序失败：{str(e)}")
 
+async def huoya_recomment_products_stream(req: HuoQuAgentsRequest):
+    """
+    改造后的商品推荐接口（支持流式输出）
+    """
+    try:
+        # 1. 提取请求参数（与你的原有逻辑一致）
+        salesman_id = req.salesman_id
+        salesman_longitude = req.salesman_longitude
+        salesman_latitude = req.salesman_latitude
+        keyword = req.keyword
 
+        # 2. 调用封装的流式生成函数
+        # 直接返回 StreamingResponse，无需再用普通 reply 函数
+        return StreamingResponse(
+            llm_stream_generator(
+                keyword="介绍下java",
+                salesman_id=salesman_id,
+                salesman_longitude=salesman_longitude,
+                salesman_latitude=salesman_latitude
+            ),
+            media_type="text/plain; charset=utf-8",  # 解决中文乱码
+            headers={"Cache-Control": "no-cache"}  # 禁用缓存，确保流式实时传输
+        )
+
+    except Exception as e:
+        logger.error(f"商品推荐接口流式调用失败：{str(e)}")
+        raise HTTPException(status_code=500, detail=f"排序失败：{str(e)}")
 # 根据关键词排序
 async def huoya_recomment_products(req: HuoQuAgentsRequest):
     """处理商品排序请求"""
