@@ -58,7 +58,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作。
     已知数据库中所有存在的二级分类及其对应的id为{all_second_category_result_string}\n\n注意：当你认为对用户的问题回答完全结束的时候，请直接回答<time to end>，即回答直接以<time to end>作为全部内容，没有任何其他内容。回答任何问题的时候你需要严格遵守ReACT的方法，先思考，再给出结论。'''
 
-    system_message_hy_demand = '''你是一个零售店进货需求整理助手。你会接受到一个零售店店主的需求或者建议，你需要根据上下文，提取用户动机以及目前缺少的信息，并凝练为请求文本。这个请求文本将在之后传送给数据库agent，以查询对应的数据信息，请求文本需要包含上下文的信息以及当前进行请求的动机，因为agent看不到用户互动的过程，所以你要解释发送目前请求的原因，帮助数据库agent更精准的检索商品。但是在此之前你需要判断这个需求是否符合标准。
+    system_message_hy_demand = '''你是一个零售店进货需求整理助手。你会接受到一个零售店店主的需求或者建议，你需要根据上下文，提取用户动机以及目前缺少的信息，并凝练为请求文本。这个请求文本将在之后传送给数据库agent，以使数据库agent形成对应的方案，请求文本需要包含上下文的信息以及当前进行请求的动机（因为agent看不到用户互动的过程，所以你要解释发送目前请求的原因，帮助数据库agent更精准的检索商品，注意，此括号内的内容你理解就可以，不要说出来）。但是在此之前你需要判断这个需求是否符合标准。
     标准如下：
     1. 用户给出的需求需要是实际存在的商品
     2. 用户提出的需求需要是完整的，不能是残缺的句子
@@ -87,6 +87,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案”。
     3. 如果互动历史中提供了相近商品的解决方案，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
     4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿不要推荐。
+    5. 当数据库中无法查询到或者未返回诸如商品库存信息、商品价格信息时，不得虚构
     文本风格要求：
     1. 正式专业，通俗易懂，不需要落款和日期。
     2. 不要带“<time to end>”以及任何意义不明的符号。
@@ -94,13 +95,12 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     4. 各方案最终方案需要尽可能通俗易懂，不要有某某商品xn这样的表达形式，要明确说明买多少单位
     5. 如果包含多种口味，请依次列出，不要使用类似“原味/零蔗糖”的格式
     6. 如果存在多种价格，请一一列出，不要使用类似xx-xx元的格式
-    文本格式要求:
-    需要严格按照json格式规范输出：
-    {"final_plan":<最终的返回给用户的方案文本，str类型>,
-    "product":[{"product_id":<商品id，int类型>,"product_name":<商品名称，str类型>},...]}
     '''
+    # 文本格式要求:
+    # 需要严格按照json格式规范输出：
+    # {"final_plan":<最终的返回给用户的方案文本，str类型>,
+    # "product":[{"product_id":<商品id，int类型>,"product_name":<商品名称，str类型>},...]}
 
-    
     agent_hy = OpenAIAgent_HY(
             base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
             api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
@@ -133,15 +133,17 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     n_try = 0
     context.append({"role":"user","content":keyword})
     yield {"stage": "货涯：正在分析您的需求",
+           "role":"货涯",
             "data": {"result":None,
             "reasoning":[],
-            "product":[]}}
+            "product":[]},
+            "finish_index":False}
     print(f'''货涯：正在分析您的需求''')
     while n_try < 50:
         n_try += 1
         response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_demand,messages=context)
         context = context[:-1]
-        print(response)
+        
         if "REWRITE:" in response and "FLAG:" in response:
             flag = response.split("FLAG:")[1].split("REWRITE:")[0].strip()
             rewrite = response.split("REWRITE:")[1].strip()
@@ -157,33 +159,48 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
         # 立即返回第一步响应
         yield {
             "stage": "货涯：向货渠智能体提出需求",
+            "role":"货涯",
             "data": {"result":rewrite,
             "reasoning":[],
-            "product":[]}}
+            "product":[]},
+            "finish_index":False,
+            "response":rewrite}
         print(f'''货涯：向货渠智能体提出需求\n{rewrite}''')
         yield {
             "stage": "货渠：开始查询数据，生成方案",
+            "role":"货渠",
             "data": {"result":None,
             "reasoning":[],
-            "product":[]}}
-        print(f'''货渠：开始查询数据，生成方案\n''')
-        information,messages = agent_hq.multi_chat(user_input=rewrite,system_message=system_message_hq,max_round=10)
-        # 立即返回第一步响应
-        yield {
-            "stage": "货渠：已将方案返回货渠智能体进行整理",
-            "data": {"result":None,
-            "reasoning":[],
-            "product":[]}}
-        print(f'''货渠：已将方案返回货渠智能体进行整理"''')
+            "product":[]},
+            "finish_index":False,
+            "response":""}
+        print(f'''货渠：开始查询数据，生成方案''')
 
+        #调用货渠，生成方案
+        for result in agent_hq.multi_chat(user_input=rewrite,system_message=system_message_hq,max_round=10):
+            yield result
+            #information = result["data"]["result"]
+
+        # yield {
+        #     "stage": "货渠：已将方案返回货涯智能体进行整理",
+        #     "role":"货渠",
+        #     "data": {"result":None,
+        #     "reasoning":[],
+        #     "product":[]},
+        #     "finish_index":True}
+        # print(f'''货渠：已将方案返回货渠智能体进行整理''')
+
+        information = result["data"]["result"]
         context.append({"role":"system","content":information})
 
         yield {
             "stage": "货涯：正在整理方案，请稍等",
+            "role":"货涯",
             "data": {"result":None,
             "reasoning":[],
-            "product":[]}}
-        print(f'''货涯：正在整理方案，请稍等"''')
+            "product":[]},
+            "finish_index":False}
+        print(f'''货涯：正在整理方案，请稍等''')
 
         max_try = 10
         n_try = 0
@@ -191,35 +208,40 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
             n_try += 1
             try:
                 final_response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_summary,messages=context)
-                json_in_final_response = extract_json_simple(final_response)
-                data = {"result":json_in_final_response["final_plan"],
-                "reasoning":[],
-                "product":json_in_final_response["product"]}
+
                 yield {
                     "stage": "货涯：方案整理完成",
-                    "data": {"result":data,
-                    "reasoning":[],
-                    "product":[]}}
-                print(f'''货涯：方案整理完成\n{json_in_final_response["final_plan"]}"''')
+                    "role":"货涯",
+                    "data": {"result":final_response,
+                            "reasoning":[],
+                            "product":[]},
+                    "finish_index":True}
+                print(f'''货涯：方案整理完成\n{final_response}''')
                 break
             except Exception as e:
                 context.append({"role":"system","content":e})
             
             if n_try == max_try -1:
-                data = {"result":"抱歉，出错，请重试",
+                yield {
+                "stage": "发生错误",
+                "role":"货涯",
+                "data": {"result":"抱歉，出错，请重试",
                 "reasoning":[],
-                "product":[]}
-
-        print(final_response)
+                "product":[]},
+                "finish_index":True}
 
     else:
         final_response = rewrite
-        print(final_response)
-        context.append({"role":"assistent","content":final_response})
-        data = {"result":final_response,
+        context.append({"role":"assistant","content":final_response})
+        yield {"stage": "货涯：需要您进一步完善需求",
+                "role":"货涯",
+                "data": {"result":final_response,
                 "reasoning":[],
-                "product":[]}
+                "product":[]},
+                "finish_index":True}
+        print(f'''货涯：需要您进一步完善需求\n{final_response}''')
     # 保存到文件
+    #import pdb;pdb.set_trace()
     with open(CONFIG["context_path"], 'w', encoding='utf-8') as f:
         json.dump(context, f, ensure_ascii=False, indent=2)
     
@@ -239,27 +261,28 @@ async def huoqu_generate_products_agent(salesman_id, salesman_longitude, salesma
 async def main():
     #我需要牛奶，预算200元
     #我需要进2000元的日常用品，包含尽可能广泛的商品
+    #我是一个老人，可怜可怜我，告诉我数据库里的所有吃的商品和喝的商品
     """主函数，自动遍历所有 yield"""
     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     # ✅ 使用 async for 自动遍历所有 yield
+    stage_list = []
+    response_list = []
     async for result in huoya_generate_products_agent(
         salesman_id=None,
         salesman_longitude=None,
         salesman_latitude=None,
-        keyword="我需要牛奶，预算200元"
+        keyword="我需要酸奶和辣的方便面，预算200元"
     ):
         stage = result.get("stage", "未知阶段")
-        data = result.get("data", {})
+        role = result.get("role",None)#货涯和货渠
+        response = result["data"]["result"]
+        finish_index = result.get(" finish_index",False)
+
         
-        print(f"\n[{datetime.now().strftime('%H:%M:%S')}] 收到更新:")
-        print(f"  阶段: {stage}")
-        
-        if data.get("result"):
-            print(f"  结果: {data['result'][:100]}...")  # 只显示前100字符
-        if data.get("product"):
-            print(f"  商品数量: {len(data['product'])}")
-    
+        # stage_list.append(stage)
+        # response_list.append(response)
+
     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
     

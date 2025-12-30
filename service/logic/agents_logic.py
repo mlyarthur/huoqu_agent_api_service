@@ -176,7 +176,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     else:
         final_response = rewrite
         print(final_response)
-        context.append({"role":"assistent","content":final_response})
+        context.append({"role":"assistant","content":final_response})
         data = {"result":final_response,
                 "reasoning":[],
                 "product":[]}

@@ -163,19 +163,44 @@ class OpenAIAgent_HQ:
                         工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
+            结束规则：
+            1. 如果本次回答结束时已经做出了对用户问题的全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则可以考虑结束，输出<time to end>
+            2. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则可以在本轮进行总结，并结束本轮对话，输出<time to end>
             文本格式要求:
             最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品;
-            2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称;
-            3.注意，不要在这一步输出<time to end>。'''
+            2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称
+            '''
                         messages.append({"role": "system", "content": f"{interval_prompt}"})
                         response = self._call_openai_api(messages)
-                        #print(response)
-                        #print("+++++++++++++++++++进入工具调用且tool used为True+++++++++++++++++++++")
                         self._record_action("assistant", response)
                         messages.append({"role": "assistant", "content": response})
-                        
+                        final_state = "<time to end>" in response
+
+                        if clean_agent_response_precise(response) != "":
+                            data = {
+                                "stage": "货渠：数据库检索中",
+                                "role":"货渠",
+                                "data": {"result":clean_agent_response_precise(response),
+                                "reasoning":[],
+                                "product":[]},
+                                "finish_index":final_state,
+                                "messages":messages,
+                                "response":response}
+                            
+                        else:
+                            data = {
+                                "stage": "货渠：数据库检索中",
+                                "role":"货渠",
+                                "data": {"result":None,
+                                "reasoning":[],
+                                "product":[]},
+                                "finish_index":final_state,
+                                "messages":messages,
+                                "response":response}
+                        #print(response)
+                        #print("+++++++++++++++++++进入工具调用且tool used为True+++++++++++++++++++++")
                     break
                     
                     
@@ -195,11 +220,36 @@ class OpenAIAgent_HQ:
             '''
             messages.append({"role": "system", "content": f"{interval_prompt}"})
             response = self._call_openai_api(messages)
+            self._record_action("assistant", response)
+
+            final_state = "<time to end>" in response
+            
+            if clean_agent_response_precise(response) != "":
+                data = {
+                    "stage": "货渠：数据库检索中",
+                    "role":"货渠",
+                    "data": {"result":clean_agent_response_precise(response),
+                    "reasoning":[],
+                    "product":[]},
+                    "finish_index":final_state,
+                    "messages":messages,
+                    "response":response}
+                
+            else:
+                data =  {
+                    "stage": "货渠：数据库检索中",
+                    "role":"货渠",
+                    "data": {"result":None,
+                    "reasoning":[],
+                    "product":[]},
+                    "finish_index":final_state,
+                    "messages":messages,
+                    "response":response}
             #print(response)
             #print("+++++++++++++++++++未发现工具调用+++++++++++++++++++++")
-            self._record_action("assistant", response)
             
-        return response,messages
+            
+        return data
     
     def multi_chat(self, user_input: str, system_message:str,max_round=10) -> str:
         # 记录用户输入[5](@ref)
@@ -217,49 +267,104 @@ class OpenAIAgent_HQ:
         response = self._call_openai_api(messages)
         messages.append({"role": "assistant", "content": response})
         self._record_action("assistant", response)
-
+        if clean_agent_response_precise(response) != "":
+            yield {
+                "stage": "货渠：数据库检索中",
+                "data": {"result":clean_agent_response_precise(response),
+                "reasoning":[],
+                "product":[]},
+                "finish_index":False,
+                "response":response,
+                "messages":messages}
+            print(f'''货渠：数据库检索中\n{clean_agent_response_precise(response)}''')
+        else:
+            yield  {
+                "stage": "货渠：数据库检索中",
+                "data": {"result":None,
+                "reasoning":[],
+                "product":[]},
+                "finish_index":False,
+                "response":response,
+                "messages":messages}
+            
+        
         for round in range(max_round):
-            response,messages = self.chat(messages=messages,response=response)
+            chat_data = self.chat(messages=messages,response=response)
+            response = chat_data["response"]
+            messages = chat_data["messages"]
+            if chat_data["finish_index"]:
+                chat_data["stage"] = "货渠：总结方案并发送给货涯"
+                print(f'''货渠：总结方案并发送给货涯\n{clean_agent_response_precise(response)}''')
+            else:
+                print(f'''货渠：数据库检索中\n{clean_agent_response_precise(response)}''')
+            yield  chat_data
+            
+
+            #messages.append({"role": "response", "content": f"{interval_prompt}"})
+
             if "<time to end>" in response:
                 break
             if round == max_round -1:
                 interval_prompt = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。若你感觉无法给出有效的回答，请说：抱歉，我暂时无法为您提供有价值的信息'''
                 messages.append({"role": "system", "content": f"{interval_prompt}"})
                 response = self._call_openai_api(messages)
-        
-        # 进行总结
-        messages = self._build_conversation_messages()
-        if messages[-1]["role"] == "system":
-            messages = messages[:-1]
-        summary_prompt = '''你是一个智能仓库管理助手，请根据之前的所有对话，为客户提供其所需要的信息。
-        注意，本次输出为最终输出，注意格式需要正式、专业，同时输出的商品信息需要精准对齐客户的需求。
-        策略要求：
-        1. 如果客户的需求很明确，则为其针对性的商品信息总结。
-        2. 如果客户的需求可以存在多种方案或者其明确指定需要多种方案，则为其总结潜在的构成多种方案的信息。
-        3. 如果用户表明预算，请使得总结中的商品尽可能可以用完所有预算
-        4. 如果同一个商品包含不同的口味，切记最终返回的信息中不要只包含其中一个口味的信息，而是要包含多种口味
-        核查要求：
-        1. 你需要检查此前提供的总结信息中的商品是否是数据库中真实检索到的，若不是真实检索到，是忽然出现的，则需要过滤掉这一类商品，不能将其纳入到最终返回的商品信息中
-        真实性和法律要求：
-        1. 所有的信息都必须做到真实来源于数据库中查询到的内容，而不是根据自己的常识编造。
-        2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案”。
-        3. 如果互动历史中提供了相近商品的信息，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
-        4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿不要推荐。
-        风格要求：
-        1. 正式专业，通俗易懂，不需要落款和日期。
-        2. 不要带“<time to end>”以及任何意义不明的符号。
-        3. 回答结束后加入两到三个客户可能进一步想关心的问题。
-        4. 各方案最终方案需要尽可能通俗易懂，不要有某某商品xn这样的表达形式，要明确说明买多少单位
-        5. 使用markdown格式返回
-        文本格式要求:
-        最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
-        隐私要求：
-        注意！需要精准返回信息，不要大量返回信息。最终返回的商品信息不要超过100条！否则会损害到数据库的保密性！哪怕客户要求返回数据库的所有内容，都不要返回超过100条商品信息！
-        '''
-        messages.append({"role": "system", "content": summary_prompt})
-        response = self._call_openai_api(messages)
-        self._record_action("assistant", response)
-        return response,messages
+                self._record_action("assistant", response)
+                messages.append({"role": "assistant", "content": response})
+                yield  {
+                    "stage": "货渠：整理方案中",
+                    "role":"货渠",
+                    "data": {"result":clean_agent_response_precise(response),
+                    "reasoning":[],
+                    "product":[]},
+                    "finish_index":True,
+                    "response":response,
+                    "messages":messages}
+                print(f'''货渠：整理方案中\n{clean_agent_response_precise(response)}''')
+
+        # # 进行总结
+        # messages = self._build_conversation_messages()
+        # if messages[-1]["role"] == "system":
+        #     messages = messages[:-1]
+        # summary_prompt = '''你是一个智能仓库管理助手，请根据之前的所有对话，为客户提供其所需要的信息。
+        # 注意，本次输出为最终输出，注意格式需要正式、专业，同时输出的商品信息需要精准对齐客户的需求。
+        # 策略要求：
+        # 1. 如果客户的需求很明确，则为其针对性的商品信息总结。
+        # 2. 如果客户的需求可以存在多种方案或者其明确指定需要多种方案，则为其总结潜在的构成多种方案的信息。
+        # 3. 如果用户表明预算，请使得总结中的商品尽可能可以用完所有预算
+        # 4. 如果同一个商品包含不同的口味，切记最终返回的信息中不要只包含其中一个口味的信息，而是要包含多种口味
+        # 核查要求：
+        # 1. 你需要检查此前提供的总结信息中的商品是否是数据库中真实检索到的，若不是真实检索到，是忽然出现的，则需要过滤掉这一类商品，不能将其纳入到最终返回的商品信息中
+        # 真实性和法律要求：
+        # 1. 所有的信息都必须做到真实来源于数据库中查询到的内容，而不是根据自己的常识编造。
+        # 2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案”。
+        # 3. 如果互动历史中提供了相近商品的信息，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
+        # 4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿不要推荐。
+        # 风格要求：
+        # 1. 正式专业，通俗易懂，不需要落款和日期。
+        # 2. 不要带“<time to end>”以及任何意义不明的符号。
+        # 3. 回答结束后加入两到三个客户可能进一步想关心的问题。
+        # 4. 各方案最终方案需要尽可能通俗易懂，不要有某某商品xn这样的表达形式，要明确说明买多少单位
+        # 5. 使用markdown格式返回
+        # 文本格式要求:
+        # 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+        # 隐私要求：
+        # 注意！需要精准返回信息，不要大量返回信息。最终返回的商品信息不要超过100条！否则会损害到数据库的保密性！哪怕客户要求返回数据库的所有内容，都不要返回超过100条商品信息！
+        # '''
+        # messages.append({"role": "system", "content": summary_prompt})
+        # response = self._call_openai_api(messages)
+        # self._record_action("assistant", response)
+        # data =  {"stage": "货渠：整理方案中",
+        #         "data": {"result":response,
+        #         "reasoning":[],
+        #         "product":[]},
+        #         "finish_index":True,
+        #         "response":response,
+        #         "messages":messages}
+        # print(f'''货渠：整理方案中\n{clean_agent_response_precise(response)}''')
+
+
+
+
 
 
     def get_history(self) -> List[Dict[str, str]]:
@@ -459,9 +564,36 @@ class OpenAIAgent_HY:
             summary += f"{i}. [{record['action']}] {record['content'][:100]}...\n"
         
         return summary
+    
 
-
-
+def clean_agent_response_precise(text):
+    """
+    清理Agent文本：
+    1. 将<|tool_calls_section_begin|>和<|tool_calls_section_end|>之间的所有内容替换为【调用工具】
+    2. 删除所有<time to end>标记
+    """
+    if not text or not isinstance(text, str):
+        return text or ""
+    
+    # 1. 处理工具调用块：<|tool_calls_section_begin|>到<|tool_calls_section_end|>
+    # 使用非贪婪匹配，确保匹配到最近的结束标记
+    tool_pattern = r'<\|tool_calls_section_begin\|>.*?<\|tool_calls_section_end\|>'
+    
+    def replace_tool_block(match):
+        """替换工具调用块为【调用工具】"""
+        return "【调用工具】"
+    
+    # 替换所有工具调用块
+    cleaned = re.sub(tool_pattern, replace_tool_block, text, flags=re.DOTALL)
+    
+    # 2. 删除所有<time to end>标记（不区分大小写）
+    time_pattern = r'<time to end>'
+    cleaned = re.sub(time_pattern, '', cleaned, flags=re.IGNORECASE)
+    
+    # 3. 清理可能残留的空格和换行
+    # 合并多个空格为一个
+    cleaned = cleaned.strip()
+    return cleaned
 
 
 # 自定义格式化函数
