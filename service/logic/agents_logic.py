@@ -148,7 +148,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     else:
         final_response = rewrite
         print(final_response)
-        context.append({"role":"assistent","content":final_response})
+        context.append({"role":"assistant","content":final_response})
     
     # 保存到文件
     with open(CONFIG["context_path"], 'w', encoding='utf-8') as f:

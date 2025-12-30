@@ -28,7 +28,7 @@ async def huoqu_recomment_products(request: Request, req: HuoQuAgentsRequest):
 
         # 2. 调用排序逻辑（将参数传递给业务层）
         result = await agents_logic.huoqu_generate_products_agent(
-            saleman_id=salesman_id,
+            salesman_id=salesman_id,
             salesman_longitude=salesman_longitude,
             salesman_latitude=salesman_latitude,
             keyword=keyword
@@ -55,12 +55,13 @@ async def huoya_recomment_products(req: HuoQuAgentsRequest):
         salesman_latitude = req.salesman_latitude
         # 搜索关键词
         keyword = req.keyword
-        page_num = req.page_num or 1  # 默认为第1页
-        page_size = req.page_size or 10  # 默认为10条/页
         # 对参数进行校验：如果keyword里面有有特殊字符，则返回错误
+        # final_response = await huoya_generate_products_agent(keyword="我需要进2000元的日常用品，包含尽可能广泛的商品",
+        #                                                      salesman_id=None, salesman_latitude=None,
+        #                                                      salesman_longitude=None)
 
         result = await agents_logic.huoya_generate_products_agent(
-            saleman_id=salesman_id,
+            salesman_id=salesman_id,
             salesman_longitude=salesman_longitude,
             salesman_latitude=salesman_latitude,
             keyword=keyword
