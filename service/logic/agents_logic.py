@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 import random
 import os
-from service.logic.pure_algo.pure_agent import OpenAIAgent_HY,OpenAIAgent_HQ,search_key_word_in_products,find_products_in_second_category
+from service.logic.pure_algo.pure_agent import OpenAIAgent_HY,OpenAIAgent_HQ,search_key_word_in_products,find_products_in_second_category,extract_json_simple
 import asyncio
 from service.logic.config.load_config import load_config
 CONFIG = load_config()
@@ -51,6 +51,8 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案。请等待相关商品上架后重新尝试查询”。
     3. 如果互动历史中提供了相近商品的解决方案，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
     4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿返回用户“对不起，无法推荐”的信息。
+    文本格式要求：
+    所有引用的商品或者形成的方案中的商品必须包含完整的商品名称（必须包含）、商品id（必须包含）以及其他你认为必要的信息。
     工具调用策略：
     1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
     2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作。
@@ -85,19 +87,23 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案”。
     3. 如果互动历史中提供了相近商品的解决方案，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
     4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿不要推荐。
-    格式要求：
+    文本风格要求：
     1. 正式专业，通俗易懂，不需要落款和日期。
     2. 不要带“<time to end>”以及任何意义不明的符号。
     3. 回答结束后加入两到三个客户可能进一步想关心的问题。
     4. 各方案最终方案需要尽可能通俗易懂，不要有某某商品xn这样的表达形式，要明确说明买多少单位
     5. 如果包含多种口味，请依次列出，不要使用类似“原味/零蔗糖”的格式
     6. 如果存在多种价格，请一一列出，不要使用类似xx-xx元的格式
-    6. 使用markdown格式返回'''
+    文本格式要求:
+    需要严格按照json格式规范输出：
+    {"final_plan":<最终的返回给用户的方案文本，str类型>,
+    "product":[{"product_id":<商品id，int类型>,"product_name":<商品名称，str类型>},...]}
+    '''
 
     
     agent_hy = OpenAIAgent_HY(
             base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-            api_key="",
+            api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
             model="kimi-k2",
             function_map=None
         )
@@ -107,12 +113,11 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     # 初始化Agent[7](@ref)
     agent_hq = OpenAIAgent_HQ(
         base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-        api_key="",
+        api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
         model="kimi-k2",
         function_map=function_map
     )
     
-
     # 添加工具[1](@ref)
     agent_hq.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
                    用户：请查询食品类别的商品
@@ -131,29 +136,55 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
         n_try += 1
         response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_demand,messages=context)
         context = context[:-1]
-        print(response)
+        #print(response)
         if "REWRITE:" in response and "FLAG:" in response:
             flag = response.split("FLAG:")[1].split("REWRITE:")[0].strip()
             rewrite = response.split("REWRITE:")[1].strip()
+
             break
+        else:
+            context.append({"role":"system","content":"注意，你的输出必须要包含'REWRITE:'和'FLAG:'，如果是用户输入不符合要求，也要包含这两个字段，并且在'FLAG:'后填写False，在'REWRITE:'后填写对用户的友好提醒"})
+
     if "True" in flag or "true" in flag:
         '''
         调用货渠
         '''
+        
         information,messages = agent_hq.multi_chat(user_input=rewrite,system_message=system_message_hq,max_round=10)
         context.append({"role":"system","content":information})
-        final_response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_summary,messages=context)
+        max_try = 10
+        n_try = 0
+        while n_try < max_try:
+            n_try += 1
+            try:
+                final_response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_summary,messages=context)
+                json_in_final_response = extract_json_simple(final_response)
+                data = {"result":json_in_final_response["final_plan"],
+                "reasoning":[],
+                "product":json_in_final_response["product"]}
+                break
+            except Exception as e:
+                context.append({"role":"system","content":e})
+            
+            if n_try == max_try -1:
+                data = {"result":"抱歉，出错，请重试",
+                "reasoning":[],
+                "product":[]}
+
         print(final_response)
 
     else:
         final_response = rewrite
         print(final_response)
-        context.append({"role":"assistant","content":final_response})
-    
+        context.append({"role":"assistent","content":final_response})
+        data = {"result":final_response,
+                "reasoning":[],
+                "product":[]}
     # 保存到文件
     with open(CONFIG["context_path"], 'w', encoding='utf-8') as f:
         json.dump(context, f, ensure_ascii=False, indent=2)
-    return final_response
+    
+    return data
 
 
 # 货渠智能体
@@ -166,10 +197,10 @@ async def huoqu_generate_products_agent(salesman_id, salesman_longitude, salesma
 
 
 
-
 async def main():
     #我需要牛奶，预算200元
-    final_response = await huoya_generate_products_agent(keyword="我需要进2000元的日常用品，包含尽可能广泛的商品",salesman_id=None,salesman_latitude=None,salesman_longitude=None)
+    #我需要进2000元的日常用品，包含尽可能广泛的商品
+    final_response = await huoya_generate_products_agent(keyword="我需要牛奶，预算200元",salesman_id=None,salesman_latitude=None,salesman_longitude=None)
     
     
 if __name__ == "__main__":

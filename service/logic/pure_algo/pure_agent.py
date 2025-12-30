@@ -11,6 +11,8 @@ from datetime import datetime
 import random
 import os
 from service.logic.config.load_config import load_config
+import json
+import re
 CONFIG = load_config()
 
 class OpenAIAgent_HQ:
@@ -88,7 +90,7 @@ class OpenAIAgent_HQ:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                max_tokens=4000
+                max_tokens=10000
             )
             return response.choices[0].message.content
         except Exception as e:
@@ -141,15 +143,15 @@ class OpenAIAgent_HQ:
                         self._record_action("tool_call", f"{tool['name']}")
                         observation = self.function_map[tool["name"]](para)
                         observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation}"
-                        print(observation)
-                        print("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
+                        #print(observation)
+                        #print("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
                         self._record_action("observation", observation)
                         messages.append({"role": "assistant", "content": observation})
                         tool_used = True
                     except Exception as e:
                         observation = f"工具 {tool['name']} 执行错误: 注意调用工具的格式"
-                        print(observation)
-                        print("+++++++++++++++++++进入工具调用的except+++++++++++++++++++++")
+                        #print(observation)
+                        #print("+++++++++++++++++++进入工具调用的except+++++++++++++++++++++")
                         self._record_action("observation", observation)
                         messages.append({"role": "assistant", "content": observation})
                         tool_used = True
@@ -161,14 +163,16 @@ class OpenAIAgent_HQ:
                         工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
-                        严格遵守：
+            文本格式要求:
+            最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+            严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品;
             2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称;
             3.注意，不要在这一步输出<time to end>。'''
                         messages.append({"role": "system", "content": f"{interval_prompt}"})
                         response = self._call_openai_api(messages)
-                        print(response)
-                        print("+++++++++++++++++++进入工具调用且tool used为True+++++++++++++++++++++")
+                        #print(response)
+                        #print("+++++++++++++++++++进入工具调用且tool used为True+++++++++++++++++++++")
                         self._record_action("assistant", response)
                         messages.append({"role": "assistant", "content": response})
                         
@@ -183,14 +187,16 @@ class OpenAIAgent_HQ:
             工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
+            文本格式要求:
+            最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
             2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
             '''
             messages.append({"role": "system", "content": f"{interval_prompt}"})
             response = self._call_openai_api(messages)
-            print(response)
-            print("+++++++++++++++++++未发现工具调用+++++++++++++++++++++")
+            #print(response)
+            #print("+++++++++++++++++++未发现工具调用+++++++++++++++++++++")
             self._record_action("assistant", response)
             
         return response,messages
@@ -239,12 +245,14 @@ class OpenAIAgent_HQ:
         2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案”。
         3. 如果互动历史中提供了相近商品的信息，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
         4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿不要推荐。
-        格式要求：
+        风格要求：
         1. 正式专业，通俗易懂，不需要落款和日期。
         2. 不要带“<time to end>”以及任何意义不明的符号。
         3. 回答结束后加入两到三个客户可能进一步想关心的问题。
         4. 各方案最终方案需要尽可能通俗易懂，不要有某某商品xn这样的表达形式，要明确说明买多少单位
         5. 使用markdown格式返回
+        文本格式要求:
+        最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
         隐私要求：
         注意！需要精准返回信息，不要大量返回信息。最终返回的商品信息不要超过100条！否则会损害到数据库的保密性！哪怕客户要求返回数据库的所有内容，都不要返回超过100条商品信息！
         '''
@@ -362,7 +370,7 @@ class OpenAIAgent_HY:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                max_tokens=4000
+                max_tokens=10000
             )
             return response.choices[0].message.content
         except Exception as e:
@@ -461,8 +469,7 @@ def format_product_row(row):
     return f"**商品名称**：{row['商品名称']}  \n" \
            f"**品牌**：{row['品牌']}  \n" \
            f"**规格**：{row['规格']}  \n" \
-           f"**进价**：{row['进价']}  \n" \
-           f"**售价**：{row['售价']}  \n" \
+           f"**售价**：{row['进价']}  \n" \
            f"{'-'*50}"
 
 
@@ -486,13 +493,13 @@ def find_products_in_second_category(para:dict):
 
         # 假设您的DataFrame名为 product_data
         # 提取所需的列：商品名称、品牌、规格、进价、售价
-        selected_columns = ["商品名称", "品牌", "规格", "进价", "售价","二级分类"]
+        selected_columns = ["商品名称","商品id", "品牌", "规格", "进价","二级分类"]
         product_subset = filtered_data[selected_columns]
 
         # 生成紧凑的单行格式
         compact_lines = []
         for index, row in product_subset.iterrows():
-            line = f"商品名称：{row['商品名称']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 进价：{row['进价']} | 售价：{row['售价']} | 二级分类：{row['二级分类']}"
+            line = f"商品名称：{row['商品名称']} | 商品id: {row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']}"
             compact_lines.append(line)
 
         # 合并所有行
@@ -582,7 +589,7 @@ def search_key_word_in_products(para:dict):
     # 生成紧凑的单行格式
     compact_lines = []
     for index, row in matched_products.iterrows():
-        line = f"商品名称：{row['商品名称']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 进价：{row['进价']} | 售价：{row['售价']} | 二级分类：{row['二级分类']}"
+        line = f"商品名称：{row['商品名称']} | 商品id: {row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']}"
         compact_lines.append(line)
 
     # 合并所有行
@@ -597,4 +604,71 @@ def search_key_word_in_products(para:dict):
 
 
 
+def extract_json_simple(text: str):
+    """
+    简单实用的JSON提取函数
+    
+    使用场景：AI响应中可能包含JSON
+    返回：第一个有效的JSON对象或数组
+    """
+    
+    # 清理文本
+    text = text.strip()
+    
+    # 1. 尝试直接解析
+    try:
+        return json.loads(text)
+    except:
+        pass
+    
+    # 2. 查找代码块中的JSON
+    code_match = re.search(r'```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```', text, re.DOTALL)
+    if code_match:
+        try:
+            return json.loads(code_match.group(1))
+        except:
+            pass
+    
+    # 3. 查找第一个完整的JSON对象
+    # 使用栈匹配大括号
+    stack = []
+    start = -1
+    
+    for i, char in enumerate(text):
+        if char in '{[':
+            if not stack:
+                start = i
+            stack.append(char)
+        elif char in '}]':
+            if stack:
+                if (char == '}' and stack[-1] == '{') or (char == ']' and stack[-1] == '['):
+                    stack.pop()
+                    if not stack and start != -1:
+                        json_str = text[start:i+1]
+                        try:
+                            return json.loads(json_str)
+                        except:
+                            # 尝试修复
+                            json_str = json_str.replace("'", '"')
+                            json_str = json_str.replace("True", "true")
+                            json_str = json_str.replace("False", "false")
+                            json_str = json_str.replace("None", "null")
+                            try:
+                                return json.loads(json_str)
+                            except:
+                                start = -1
+                                continue
+    
+    # 4. 最后尝试：查找类似JSON的文本
+    json_match = re.search(r'(\{.*?\})', text, re.DOTALL)
+    if json_match:
+        json_str = json_match.group(1)
+        # 尝试修复常见问题
+        json_str = json_str.replace("'", '"')
+        try:
+            return json.loads(json_str)
+        except:
+            pass
+    
+    raise ValueError("在文本中未找到有效的JSON")
 
