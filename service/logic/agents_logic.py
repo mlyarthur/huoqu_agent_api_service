@@ -97,7 +97,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     
     agent_hy = OpenAIAgent_HY(
             base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-            api_key="",
+            api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
             model="kimi-k2",
             function_map=None
         )
@@ -107,7 +107,7 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     # 初始化Agent[7](@ref)
     agent_hq = OpenAIAgent_HQ(
         base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-        api_key="",
+        api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
         model="kimi-k2",
         function_map=function_map
     )
@@ -136,6 +136,10 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
             flag = response.split("FLAG:")[1].split("REWRITE:")[0].strip()
             rewrite = response.split("REWRITE:")[1].strip()
             break
+        else:
+            context.append({"role":"system","content":"注意，你的输出必须要包含'REWRITE:'和'FLAG:'，如果是用户输入不符合要求，也要包含这两个字段，并且在'FLAG:'后填写False，在'REWRITE:'后填写对用户的友好提醒"})
+        
+
     if "True" in flag or "true" in flag:
         '''
         调用货渠
@@ -169,7 +173,8 @@ async def huoqu_generate_products_agent(salesman_id, salesman_longitude, salesma
 
 async def main():
     #我需要牛奶，预算200元
-    final_response = await huoya_generate_products_agent(keyword="我需要进2000元的日常用品，包含尽可能广泛的商品",salesman_id=None,salesman_latitude=None,salesman_longitude=None)
+    #我需要进2000元的日常用品，包含尽可能广泛的商品
+    final_response = await huoya_generate_products_agent(keyword="123456",salesman_id=None,salesman_latitude=None,salesman_longitude=None)
     
     
 if __name__ == "__main__":
