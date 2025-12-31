@@ -8,16 +8,17 @@ import re
 from datetime import datetime
 import random
 import os
-from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY,OpenAIAgent_HQ,search_key_word_in_products,find_products_in_second_category,extract_json_simple
+from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY, OpenAIAgent_HQ, search_key_word_in_products, \
+    find_products_in_second_category, extract_json_simple
 import asyncio
 from service.logic.config.load_config import load_config
+from utils.reply import reply
+
 CONFIG = load_config()
 
-# 货呀智能体
-async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesman_latitude, keyword):
-    #user_prompt = '''我需要牛奶，预算200元'''
-    #user_prompt = '''我需要牛奶，预算200元'''
 
+# 货涯智能体
+async def huoya_generate_products_agent(salesman_id, keyword):
     if os.path.exists(CONFIG["context_path"]):
         with open(CONFIG["context_path"], 'r', encoding='utf-8') as f:
             context = json.load(f)
@@ -26,18 +27,19 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
 
     if len(context) > 20:
         context = context[-20:]
-    
-    #从数据库中获取类别的信息
+
+    # 从数据库中获取类别的信息
     product_data = pd.read_csv(CONFIG["database_path"])
 
     all_second_category_ids = product_data["二级分类ID"].tolist()
     all_second_category_names = product_data["二级分类"].tolist()
     all_second_category_ids_set = list(set(all_second_category_ids))
-    all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
-    all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
+    all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in
+                                     all_second_category_ids_set]
+    all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in
+                                           zip(all_second_category_ids_set, all_second_category_names_set)]
     all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
     all_second_category_result_string = all_second_category_result_string[:-1]
-
 
     system_message_hq = f'''你是一智能方案的agent，你的职责是根据用户的需求为其量身打造一个或者多个方案，并通过多轮的互动逐渐组织答案。你的工作背景是为零售店/零售商品供货商的业务员推荐他们所需要的商品或者解决方案，你需要使用我们提供给你的工具从商品数据库中检索出你所需要的信息，并将这些信息最终转化为你的方案。
     策略要求：
@@ -102,22 +104,22 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
     # "product":[{"product_id":<商品id，int类型>,"product_name":<商品名称，str类型>},...]}
 
     agent_hy = OpenAIAgent_HY(
-            base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-            api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
-            model="kimi-k2",
-            function_map=None
-        )
-    
-    function_map = {"find_products_in_second_category":find_products_in_second_category,
-                    "search_key_word_in_products":search_key_word_in_products}
+        base_url="https://api.kuai.host/v1/",  # https://api.lkeap.cloud.tencent.com/v1",
+        api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
+        model="kimi-k2",
+        function_map=None
+    )
+
+    function_map = {"find_products_in_second_category": find_products_in_second_category,
+                    "search_key_word_in_products": search_key_word_in_products}
     # 初始化Agent[7](@ref)
     agent_hq = OpenAIAgent_HQ(
-        base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
+        base_url="https://api.kuai.host/v1/",  # https://api.lkeap.cloud.tencent.com/v1",
         api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
         model="kimi-k2",
         function_map=function_map
     )
-    
+
     # 添加工具[1](@ref)
     agent_hq.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
                    用户：请查询食品类别的商品
@@ -131,75 +133,69 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
 
     max_try = 50
     n_try = 0
-    context.append({"role":"user","content":keyword})
-    yield {"stage": "货涯：正在分析您的需求",
-           "role":"货涯",
-            "data": {"result":None,
-            "reasoning":[],
-            "product":[]},
-            "finish_index":False}
+    context.append({"role": "user", "content": keyword})
+    yield json.dumps({"stage": "货涯：正在分析您的需求",
+           "role": "货涯",
+           "data": {"result": None,
+                    "reasoning": [],
+                    "product": []},
+           "finish_index": False})
     print(f'''货涯：正在分析您的需求''')
     while n_try < 50:
         n_try += 1
-        response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_demand,messages=context)
+        response, context = agent_hy.multi_chat(user_input=None, system_message=system_message_hy_demand,
+                                                messages=context)
         context = context[:-1]
-        
+
         if "REWRITE:" in response and "FLAG:" in response:
             flag = response.split("FLAG:")[1].split("REWRITE:")[0].strip()
             rewrite = response.split("REWRITE:")[1].strip()
 
             break
         else:
-            context.append({"role":"system","content":"注意，你的输出必须要包含'REWRITE:'和'FLAG:'，如果是用户输入不符合要求，也要包含这两个字段，并且在'FLAG:'后填写False，在'REWRITE:'后填写对用户的友好提醒"})
+            context.append({"role": "system",
+                            "content": "注意，你的输出必须要包含'REWRITE:'和'FLAG:'，如果是用户输入不符合要求，也要包含这两个字段，并且在'FLAG:'后填写False，在'REWRITE:'后填写对用户的友好提醒"})
 
     if "True" in flag or "true" in flag:
         '''
         调用货渠
         '''
         # 立即返回第一步响应
-        yield {
+        yield json.dumps({
             "stage": "货涯：向货渠智能体提出需求",
-            "role":"货涯",
-            "data": {"result":rewrite,
-            "reasoning":[],
-            "product":[]},
-            "finish_index":False,
-            "response":rewrite}
+            "role": "货涯",
+            "data": {"result": rewrite,
+                     "reasoning": [],
+                     "product": []},
+            "finish_index": False,
+            "response": rewrite})
         print(f'''货涯：向货渠智能体提出需求\n{rewrite}''')
-        yield {
+        yield json.dumps({
             "stage": "货渠：开始查询数据，生成方案",
-            "role":"货渠",
-            "data": {"result":None,
-            "reasoning":[],
-            "product":[]},
-            "finish_index":False,
-            "response":""}
+            "role": "货渠",
+            "data": {"result": None,
+                     "reasoning": [],
+                     "product": []},
+            "finish_index": False,
+            "response": ""})
         print(f'''货渠：开始查询数据，生成方案''')
 
-        #调用货渠，生成方案
-        for result in agent_hq.multi_chat(user_input=rewrite,system_message=system_message_hq,max_round=10):
+        # 调用货渠，生成方案
+        for result in agent_hq.multi_chat(user_input=rewrite, system_message=system_message_hq, max_round=10):
             yield result
-            #information = result["data"]["result"]
+            # information = result["data"]["result"]
 
-        # yield {
-        #     "stage": "货渠：已将方案返回货涯智能体进行整理",
-        #     "role":"货渠",
-        #     "data": {"result":None,
-        #     "reasoning":[],
-        #     "product":[]},
-        #     "finish_index":True}
-        # print(f'''货渠：已将方案返回货渠智能体进行整理''')
 
         information = result["data"]["result"]
-        context.append({"role":"system","content":information})
+        context.append({"role": "system", "content": information})
 
-        yield {
+        yield json.dumps({
             "stage": "货涯：正在整理方案，请稍等",
-            "role":"货涯",
-            "data": {"result":None,
-            "reasoning":[],
-            "product":[]},
-            "finish_index":False}
+            "role": "货涯",
+            "data": {"result": None,
+                     "reasoning": [],
+                     "product": []},
+            "finish_index": False})
         print(f'''货涯：正在整理方案，请稍等''')
 
         max_try = 10
@@ -207,89 +203,43 @@ async def huoya_generate_products_agent(salesman_id, salesman_longitude, salesma
         while n_try < max_try:
             n_try += 1
             try:
-                final_response,context = agent_hy.multi_chat(user_input=None,system_message=system_message_hy_summary,messages=context)
+                final_response, context = agent_hy.multi_chat(user_input=None, system_message=system_message_hy_summary,
+                                                              messages=context)
 
-                yield {
+                yield json.dumps({
                     "stage": "货涯：方案整理完成",
-                    "role":"货涯",
-                    "data": {"result":final_response,
-                            "reasoning":[],
-                            "product":[]},
-                    "finish_index":True}
+                    "role": "货涯",
+                    "data": {"result": final_response,
+                             "reasoning": [],
+                             "product": []},
+                    "finish_index": True})
                 print(f'''货涯：方案整理完成\n{final_response}''')
                 break
             except Exception as e:
-                context.append({"role":"system","content":e})
-            
-            if n_try == max_try -1:
-                yield {
-                "stage": "发生错误",
-                "role":"货涯",
-                "data": {"result":"抱歉，出错，请重试",
-                "reasoning":[],
-                "product":[]},
-                "finish_index":True}
+                context.append({"role": "system", "content": e})
+
+            if n_try == max_try - 1:
+                yield json.dumps({
+                    "stage": "发生错误",
+                    "role": "货涯",
+                    "data": {"result": "抱歉，出错，请重试",
+                             "reasoning": [],
+                             "product": []},
+                    "finish_index": True})
 
     else:
         final_response = rewrite
-        context.append({"role":"assistant","content":final_response})
-        yield {"stage": "货涯：需要您进一步完善需求",
-                "role":"货涯",
-                "data": {"result":final_response,
-                "reasoning":[],
-                "product":[]},
-                "finish_index":True}
+        context.append({"role": "assistant", "content": final_response})
+        yield json.dumps({"stage": "货涯：需要您进一步完善需求",
+               "role": "货涯",
+               "data": {"result": final_response,
+                        "reasoning": [],
+                        "product": []},
+               "finish_index": True})
         print(f'''货涯：需要您进一步完善需求\n{final_response}''')
     # 保存到文件
-    #import pdb;pdb.set_trace()
     with open(CONFIG["context_path"], 'w', encoding='utf-8') as f:
         json.dump(context, f, ensure_ascii=False, indent=2)
-    
-    
-
-
-# 货渠智能体
-async def huoqu_generate_products_agent(salesman_id, salesman_longitude, salesman_latitude, keyword):
-
-    data = await get_all_poi_data_orm()
-    logger.info(data)
-
-    return data
-
-
-
-async def main():
-    #我需要牛奶，预算200元
-    #我需要进2000元的日常用品，包含尽可能广泛的商品
-    #我是一个老人，可怜可怜我，告诉我数据库里的所有吃的商品和喝的商品
-    """主函数，自动遍历所有 yield"""
-    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-    
-    # ✅ 使用 async for 自动遍历所有 yield
-    stage_list = []
-    response_list = []
-    async for result in huoya_generate_products_agent(
-        salesman_id=None,
-        salesman_longitude=None,
-        salesman_latitude=None,
-        keyword="我需要酸奶和辣的方便面，预算200元"
-    ):
-        stage = result.get("stage", "未知阶段")
-        role = result.get("role",None)#货涯和货渠
-        response = result["data"]["result"]
-        finish_index = result.get(" finish_index",False)
-
-        
-        # stage_list.append(stage)
-        # response_list.append(response)
-
-    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-
-    
-    
-if __name__ == "__main__":
-    asyncio.run(main())
-
 
 
 

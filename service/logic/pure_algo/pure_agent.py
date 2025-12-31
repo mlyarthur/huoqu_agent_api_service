@@ -88,7 +88,7 @@ class OpenAIAgent_HQ:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                max_tokens=4000
+                max_tokens=10000
             )
             return response.choices[0].message.content
         except Exception as e:
@@ -362,7 +362,7 @@ class OpenAIAgent_HY:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                max_tokens=4000
+                max_tokens=10000
             )
             return response.choices[0].message.content
         except Exception as e:

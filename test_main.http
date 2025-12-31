@@ -3,3 +3,16 @@ curl -X POST "http://127.0.0.1:12345/agents/huoya_stream" ^
   -H "Content-Type: application/json" ^
   -d "{}" ^
   -N -s
+
+
+curl -X POST "http://124.223.88.67:12345/agents/huoya_stream" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"keyword\": \"大号村牛奶，200元到三百元，纯牛奶 脱脂\"}" ^
+  -N -s
+
+
+
+curl -X POST "http://127.0.0.1:12345/agents/huoya_product_recommend" ^
+  -H "Content-Type: application/json" ^
+  -d "{\"keyword\": \"大号村牛奶，200元到三百元，纯牛奶 脱脂\",\"salesman_id\": \"cdvbfbfgd1"}" ^
+  -N -s
