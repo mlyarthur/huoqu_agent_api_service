@@ -242,4 +242,6 @@ async def huoya_generate_products_agent(salesman_id, keyword):
         json.dump(context, f, ensure_ascii=False, indent=2)
 
 
+async def huoqu_generate_products_agent(salesman_id, keyword):
 
+    yield "dsvmnos9iaerbvneoiasrnvbwao;ierbvn aweo';rivnioaedswiV OSFADOIPVW NOIPARewnpiwsR"

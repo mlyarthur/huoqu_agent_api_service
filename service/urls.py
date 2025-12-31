@@ -15,4 +15,7 @@ router.add_api_route('/huoya_stream', views.huoya_recomment_products_stream, met
 # 根据类别进行搜索
 router.add_api_route('/huoya_product_recommend', views.huoya_recommend_products_stream, methods=['POST'])
 
+#  获取货渠推荐
+router.add_api_route('/huoqu_product_recommend', views.huoqu_recommend_products_stream, methods=['POST'])
+
 
