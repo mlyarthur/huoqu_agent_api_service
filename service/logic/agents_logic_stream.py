@@ -335,7 +335,7 @@ async def main():
     role_list = []
     async for result in huoqu_generate_products_agent(
         salesman_id="1",
-        keyword="我需要碳酸饮料、方便面和一些纸巾，成本200元"
+        keyword="你好，我需要2000元的各种日用品，尽可能多一些品类"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")

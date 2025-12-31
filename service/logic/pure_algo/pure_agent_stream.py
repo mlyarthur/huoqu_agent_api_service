@@ -361,7 +361,7 @@ class OpenAIAgent_HQ:
             for round in range(max_round):
                 chat_data = self.chat(context_path=context_path,response=response)
                 response = read_json(context_path)[-1]["content"]
-
+                yield json.dumps(chat_data)
                 #chat_data["data"]["reasoning"]["result"]#注意这里不需要保存上下文，因为chat中会保存，这里只要提取最后一句话的内容去判断有没有结束就可以了
 
 
