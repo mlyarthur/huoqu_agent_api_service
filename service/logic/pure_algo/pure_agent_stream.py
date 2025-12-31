@@ -1,4 +1,6 @@
 
+
+
 from utils.logger import logger
 import openai
 from typing import List, Dict, Any, Optional
@@ -13,6 +15,9 @@ import os
 from service.logic.config.load_config import load_config
 import json
 import re
+import traceback
+
+
 CONFIG = load_config()
 
 class OpenAIAgent_HQ:
@@ -117,7 +122,7 @@ class OpenAIAgent_HQ:
         
         return messages
     
-    def chat(self,response, messages:list) -> str:
+    def chat(self,response, context_path:str) -> str:
         """
         主要聊天方法，处理用户输入并返回响应
         
@@ -137,23 +142,26 @@ class OpenAIAgent_HQ:
                 if tool["name"] in response:
                     try:
                         #提取参数
+                        print("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
                         pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                         match = re.search(pattern, response, re.DOTALL)
                         para = eval(match.group(1))
                         self._record_action("tool_call", f"{tool['name']}")
                         observation = self.function_map[tool["name"]](para)
                         observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation}"
-                        #print(observation)
-                        #print("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
-                        self._record_action("observation", observation)
-                        messages.append({"role": "assistant", "content": observation})
+                        print(observation)
+                        
+                        #self._record_action("observation", observation)
+                        save_to_json(json_path=context_path,
+                                     save_dict={"role": "assistant", "content": observation})
+                        messages = read_json(context_path)
                         tool_used = True
                     except Exception as e:
                         observation = f"工具 {tool['name']} 执行错误: 注意调用工具的格式"
-                        #print(observation)
-                        #print("+++++++++++++++++++进入工具调用的except+++++++++++++++++++++")
-                        self._record_action("observation", observation)
-                        messages.append({"role": "assistant", "content": observation})
+                        print(observation)
+                        save_to_json(json_path=context_path,
+                                     save_dict={"role": "assistant", "content": observation})
+                        messages = read_json(context_path)
                         tool_used = True
                     
 
@@ -163,208 +171,243 @@ class OpenAIAgent_HQ:
                         工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
+            3. 如果需要调用工具，请严格遵守我们定义的工具调用的格式。
             结束规则：
-            1. 如果本次回答结束时已经做出了对用户问题的全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则可以考虑结束，输出<time to end>
-            2. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则可以在本轮进行总结，并结束本轮对话，输出<time to end>
+            1. 是否结束需要谨慎判断，不能匆匆结束。
+            2. 如果本次回答结束时已经做出了对用户问题的全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则可以考虑结束
+            3. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则可以在本轮进行总结，并在完全结束本轮对话后输出<time to end>
+            4. 如果你认为目前调用工具看到的内容不够全面，明显还可以通过进一步检索进行更全面的分析，请不要结束！
             文本格式要求:
-            最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+            1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+            2. 最终的方案结尾处需要给出一些用户可能关心的其他问题。
+            3. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
+            4. 最终给出的用户关心的问题不要使让其进一步检索某些类别，这应该是你需要考虑的问题，如果你认为还需要进一步检索某些类别的商品，就不要结束，不要输出<time to end>。这样就可以进入下一轮的检索！
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品;
             2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称
             '''
-                        messages.append({"role": "system", "content": f"{interval_prompt}"})
+                        save_to_json(json_path=context_path,
+                                     save_dict={"role": "system", "content": f"{interval_prompt}"})
+                        messages = read_json(context_path)
+
                         response = self._call_openai_api(messages)
-                        self._record_action("assistant", response)
-                        messages.append({"role": "assistant", "content": response})
+                        save_to_json(json_path=context_path,
+                                     save_dict={"role": "system", "content": response})
+                        messages = read_json(context_path)
+                        print(response)
+
                         final_state = "<time to end>" in response
 
-                        if clean_agent_response_precise(response) != "":
+                        if final_state:
                             data = {
-                                "stage": "货渠：数据库检索中",
-                                "role":"货渠",
-                                "data": {"result":clean_agent_response_precise(response),
-                                "reasoning":[],
-                                "product":[]},
-                                "finish_index":final_state,
-                                "messages":messages,
-                                "response":response}
-                            
+                                "code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{"role":"1",
+                                                "result": clean_agent_response_precise(response),
+                                                "stage":"2"},
+                                    "product": []
+                                    }
+                                }
+
                         else:
                             data = {
-                                "stage": "货渠：数据库检索中",
-                                "role":"货渠",
-                                "data": {"result":None,
-                                "reasoning":[],
-                                "product":[]},
-                                "finish_index":final_state,
-                                "messages":messages,
-                                "response":response}
-                        #print(response)
-                        #print("+++++++++++++++++++进入工具调用且tool used为True+++++++++++++++++++++")
+                                "code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{"role":"1",
+                                                "result": clean_agent_response_precise(response),
+                                                "stage":"1"},
+                                    "product": []
+                                    }
+                                }
+                                
+
                     break
-                    
-                    
+                      
         else:
-            interval_prompt = '''你需要浏览一遍所有之前的历史记录，根据观察之前所有的结果决定是否进入最终的总结，还是进一步调用函数，获得更为全面的决策信息。如果决定进入最终的总结，请不要在结尾调用函数了，直接以正式且专业的口吻总结信息，形成方案。方案中不要缺漏信息，不得包含数据库中没有包含的商品。如果需要调用函数，请总结还缺少什么信息，并调用函数。
+            print("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
+            interval_prompt = '''你需要浏览一遍所有之前的历史记录，根据观察之前所有的结果决定是否进入最终的总结，还是进一步调用函数，获得更为全面的决策信息。如果决定进入最终的总结，请不要在结尾调用函数了，直接以正式且专业的口吻总结信息，形成方案，或者如实告知客户数据库暂时不存在满足需求的商品。方案中不要缺漏信息，不得包含数据库中没有包含的商品。如果需要调用函数，请总结还缺少什么信息，并调用函数。
             结束规则：
-            1. 如果上一轮对话已经做出了全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则可以考虑结束，输出<time to end>
-            2. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则可以结束本轮对话，输出<time to end>
+            1. 如果上一轮对话已经做出了全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则请你进行最后的总结，并在回答结束后输出<time to end>
+            2. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则请你进行最后的总结（礼貌的告诉用户数据库暂时没有满足需求的商品，请其等待新品上架后重新尝试），并在回答结束后输出<time to end>
+            3. 当决定结束的时候（也就是回答完全结束后输出<time to end>的时候），意味着你的回答就是最终用户看到的信息，请注意你的措辞，要正式工整。
             工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
             文本格式要求:
-            最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+            1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+            2. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
             2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
             '''
-            messages.append({"role": "system", "content": f"{interval_prompt}"})
+            save_to_json(json_path=context_path,
+                                     save_dict={"role": "system", "content": f"{interval_prompt}"})
+            messages = read_json(context_path)
+            
             response = self._call_openai_api(messages)
-            self._record_action("assistant", response)
+            save_to_json(json_path=context_path,
+                                     save_dict={"role": "assistant", "content": response})
+            messages = read_json(context_path)
+            print(response)
 
             final_state = "<time to end>" in response
             
-            if clean_agent_response_precise(response) != "":
+            if final_state:
                 data = {
-                    "stage": "货渠：数据库检索中",
-                    "role":"货渠",
-                    "data": {"result":clean_agent_response_precise(response),
-                    "reasoning":[],
-                    "product":[]},
-                    "finish_index":final_state,
-                    "messages":messages,
-                    "response":response}
-                
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{"role":"1",
+                                        "result": clean_agent_response_precise(response),
+                                        "stage":"2"},
+                            "product": []
+                            }
+                        }
             else:
-                data =  {
-                    "stage": "货渠：数据库检索中",
-                    "role":"货渠",
-                    "data": {"result":None,
-                    "reasoning":[],
-                    "product":[]},
-                    "finish_index":final_state,
-                    "messages":messages,
-                    "response":response}
-            #print(response)
-            #print("+++++++++++++++++++未发现工具调用+++++++++++++++++++++")
-            
+                data = {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{"role":"1",
+                            "result": clean_agent_response_precise(response),
+                            "stage":"1"},
+                            "product": []
+                            }
+                        }
             
         return data
     
-    def multi_chat(self, user_input: str, system_message:str,max_round=10) -> str:
-        # 记录用户输入[5](@ref)
-        self._record_action("user", user_input)
-        
-        # 构建对话上下文
-        messages = self._build_conversation_messages()
+    def multi_chat(self, user_input: str, system_message:str,context_path:str,max_round=10) -> str:
+        #try:
+        save_to_json(json_path=context_path,
+                    save_dict={"role": "user", "content": user_input})
+        messages = read_json(context_path)
         # 如果有工具可用，添加工具描述到系统提示[1](@ref)
         if self.tools:
             tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
-                                         for tool in self.tools])
+                                        for tool in self.tools])
             system_message += f"\n\n你可以使用以下工具:\n{tool_descriptions}"
-        self._record_action("system", system_message)
-        messages.insert(0, {"role": "system", "content": system_message})
+        save_to_json(json_path=context_path,
+                    save_dict={"role": "system", "content": system_message})
+        messages = read_json(context_path)
+
         response = self._call_openai_api(messages)
-        messages.append({"role": "assistant", "content": response})
-        self._record_action("assistant", response)
-        if clean_agent_response_precise(response) != "":
-            yield {
-                "stage": "货渠：数据库检索中",
-                "data": {"result":clean_agent_response_precise(response),
-                "reasoning":[],
-                "product":[]},
-                "finish_index":False,
-                "response":response,
-                "messages":messages}
-            print(f'''货渠：数据库检索中\n{clean_agent_response_precise(response)}''')
-        else:
-            yield  {
-                "stage": "货渠：数据库检索中",
-                "data": {"result":None,
-                "reasoning":[],
-                "product":[]},
-                "finish_index":False,
-                "response":response,
-                "messages":messages}
-            
-        
-        for round in range(max_round):
-            chat_data = self.chat(messages=messages,response=response)
-            response = chat_data["response"]
-            messages = chat_data["messages"]
-            if chat_data["finish_index"]:
-                chat_data["stage"] = "货渠：总结方案并发送给货涯"
-                print(f'''货渠：总结方案并发送给货涯\n{clean_agent_response_precise(response)}''')
+        save_to_json(json_path=context_path,
+                    save_dict={"role": "assistant", "content": response})
+        messages = read_json(context_path)
+
+
+
+        if "<time to end>" in response:
+            if clean_agent_response_precise(response) != "":
+                yield json.dumps({
+                "code": 200,
+                "msg": "ok",
+                "data":{
+                    "reasoning":{
+                        "role":"1",
+                        "result": clean_agent_response_precise(response),
+                        "stage":"2"},
+                    "product": []
+                    }
+                })
+                print(response)
             else:
-                print(f'''货渠：数据库检索中\n{clean_agent_response_precise(response)}''')
-            yield  chat_data
-            
+                yield json.dumps({
+                "code": 200,
+                "msg": "ok",
+                "data":{
+                    "reasoning":{
+                        "role":"1",
+                        "result": "请您准确描述需求，包括商品类型以及预算",
+                        "stage":"2"},
+                    "product": []
+                    }
+                })
+                print("请您准确描述需求，包括商品类型以及预算")
+        else:
+            if clean_agent_response_precise(response) != "":
+                yield json.dumps({
+                "code": 200,
+                "msg": "ok",
+                "data":{
+                    "reasoning":{
+                        "role":"1",
+                        "result": clean_agent_response_precise(response),
+                        "stage":"1"},
+                    "product": []
+                    }
+                })
+                
+                print(response)
+            else:
+                yield json.dumps({
+                "code": 200,
+                "msg": "ok",
+                "data":{
+                    "reasoning":{
+                        "role":"1",
+                        "result": "正在尝试调用工具",
+                        "stage":"1"},
+                    "product": []
+                    }
+                })
+                
+                print("正在尝试调用工具")
+        
 
-            #messages.append({"role": "response", "content": f"{interval_prompt}"})
+            for round in range(max_round):
+                chat_data = self.chat(context_path=context_path,response=response)
+                response = read_json(context_path)[-1]["content"]
 
-            if "<time to end>" in response:
-                break
-            if round == max_round -1:
-                interval_prompt = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。若你感觉无法给出有效的回答，请说：抱歉，我暂时无法为您提供有价值的信息'''
-                messages.append({"role": "system", "content": f"{interval_prompt}"})
-                response = self._call_openai_api(messages)
-                self._record_action("assistant", response)
-                messages.append({"role": "assistant", "content": response})
-                yield  {
-                    "stage": "货渠：整理方案中",
-                    "role":"货渠",
-                    "data": {"result":clean_agent_response_precise(response),
-                    "reasoning":[],
-                    "product":[]},
-                    "finish_index":True,
-                    "response":response,
-                    "messages":messages}
-                print(f'''货渠：整理方案中\n{clean_agent_response_precise(response)}''')
-
-        # # 进行总结
-        # messages = self._build_conversation_messages()
-        # if messages[-1]["role"] == "system":
-        #     messages = messages[:-1]
-        # summary_prompt = '''你是一个智能仓库管理助手，请根据之前的所有对话，为客户提供其所需要的信息。
-        # 注意，本次输出为最终输出，注意格式需要正式、专业，同时输出的商品信息需要精准对齐客户的需求。
-        # 策略要求：
-        # 1. 如果客户的需求很明确，则为其针对性的商品信息总结。
-        # 2. 如果客户的需求可以存在多种方案或者其明确指定需要多种方案，则为其总结潜在的构成多种方案的信息。
-        # 3. 如果用户表明预算，请使得总结中的商品尽可能可以用完所有预算
-        # 4. 如果同一个商品包含不同的口味，切记最终返回的信息中不要只包含其中一个口味的信息，而是要包含多种口味
-        # 核查要求：
-        # 1. 你需要检查此前提供的总结信息中的商品是否是数据库中真实检索到的，若不是真实检索到，是忽然出现的，则需要过滤掉这一类商品，不能将其纳入到最终返回的商品信息中
-        # 真实性和法律要求：
-        # 1. 所有的信息都必须做到真实来源于数据库中查询到的内容，而不是根据自己的常识编造。
-        # 2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案”。
-        # 3. 如果互动历史中提供了相近商品的信息，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
-        # 4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿不要推荐。
-        # 风格要求：
-        # 1. 正式专业，通俗易懂，不需要落款和日期。
-        # 2. 不要带“<time to end>”以及任何意义不明的符号。
-        # 3. 回答结束后加入两到三个客户可能进一步想关心的问题。
-        # 4. 各方案最终方案需要尽可能通俗易懂，不要有某某商品xn这样的表达形式，要明确说明买多少单位
-        # 5. 使用markdown格式返回
-        # 文本格式要求:
-        # 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
-        # 隐私要求：
-        # 注意！需要精准返回信息，不要大量返回信息。最终返回的商品信息不要超过100条！否则会损害到数据库的保密性！哪怕客户要求返回数据库的所有内容，都不要返回超过100条商品信息！
-        # '''
-        # messages.append({"role": "system", "content": summary_prompt})
-        # response = self._call_openai_api(messages)
-        # self._record_action("assistant", response)
-        # data =  {"stage": "货渠：整理方案中",
-        #         "data": {"result":response,
-        #         "reasoning":[],
-        #         "product":[]},
-        #         "finish_index":True,
-        #         "response":response,
-        #         "messages":messages}
-        # print(f'''货渠：整理方案中\n{clean_agent_response_precise(response)}''')
+                #chat_data["data"]["reasoning"]["result"]#注意这里不需要保存上下文，因为chat中会保存，这里只要提取最后一句话的内容去判断有没有结束就可以了
 
 
+                if chat_data["data"]["reasoning"]["stage"] == "2":
+                    break
+                if round == max_round -1:
+                    interval_prompt = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。若你感觉无法给出有效的回答，请说：抱歉，我暂时无法为您提供有价值的信息'''
+                    save_to_json(json_path=context_path,
+                        save_dict={"role": "system", "content": f"{interval_prompt}"})
+                    messages = read_json(context_path)
 
-
+                    response = self._call_openai_api(messages)
+                    save_to_json(json_path=context_path,
+                        save_dict={"role": "assistant", "content": response})
+                    messages = read_json(context_path)
+                    print(response)
+                    yield json.dumps({
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": clean_agent_response_precise(response),
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            })
+                    
+                    break
+        # except Exception as e:
+        #     import pdb;pdb.set_trace()
+        #     print("xxxxxxxxxxx出错了xxxxxxxxxxxxx")
+        #     error_info = get_error_info(e)
+        #     print(error_info["message"])
+        #     yield json.dumps({
+        #             "code": 201,
+        #             "msg": error_info["message"],
+        #             "data":{
+        #                 "reasoning":{
+        #                     "role": "1", #//枚举  1-货渠    2-货涯
+        #                     "result": "这里是一些字符类型的结果",
+        #                     "stage": "1",#// 0-观察  1-思考  2-最终回答 ",标记文本内容枚举：思考还是最终回答检索数据库的观察",
+        #                 },
+        #                 "product": []
+        #             }
+        #             })
 
 
     def get_history(self) -> List[Dict[str, str]]:
@@ -569,7 +612,7 @@ class OpenAIAgent_HY:
 def clean_agent_response_precise(text):
     """
     清理Agent文本：
-    1. 将<|tool_calls_section_begin|>和<|tool_calls_section_end|>之间的所有内容替换为【调用工具】
+    1. 将<|tool_calls_section_begin|>和<|tool_calls_section_end|>之间的所有内容替换为【调用工具中】
     2. 删除所有<time to end>标记
     """
     if not text or not isinstance(text, str):
@@ -580,8 +623,8 @@ def clean_agent_response_precise(text):
     tool_pattern = r'<\|tool_calls_section_begin\|>.*?<\|tool_calls_section_end\|>'
     
     def replace_tool_block(match):
-        """替换工具调用块为【调用工具】"""
-        return "【调用工具】"
+        """替换工具调用块为【调用工具中】"""
+        return "【调用工具中】"
     
     # 替换所有工具调用块
     cleaned = re.sub(tool_pattern, replace_tool_block, text, flags=re.DOTALL)
@@ -804,3 +847,51 @@ def extract_json_simple(text: str):
     
     raise ValueError("在文本中未找到有效的JSON")
 
+
+
+
+def save_to_json(json_path,save_dict):
+    if os.path.exists(json_path):
+        with open(json_path, 'r', encoding='utf-8') as f:
+            context = json.load(f)
+    
+    else:
+        context = []
+    
+    context.append(save_dict)
+
+    with open(json_path, 'w', encoding='utf-8') as f:
+        json.dump(context, f, ensure_ascii=False, indent=2)
+
+def read_json(json_path):
+    if os.path.exists(json_path):
+        with open(json_path, 'r', encoding='utf-8') as f:
+            context = json.load(f)
+        if len(context) > 30:
+            context = context[-30:]
+    
+    else:
+        context = []
+    
+    return context
+
+
+def get_error_info(e: Exception) -> dict:
+    """获取详细的错误信息"""
+    error_msg = str(e)
+    
+    # 如果是空消息，生成更有意义的消息
+    if not error_msg:
+        # 从堆栈中提取信息
+        tb = traceback.extract_tb(e.__traceback__)
+        if tb:
+            last_frame = tb[-1]
+            error_msg = f"{e.__class__.__name__} at {last_frame.filename}:{last_frame.lineno}"
+        else:
+            error_msg = f"{e.__class__.__name__} 发生"
+    
+    return {
+        "type": e.__class__.__name__,
+        "message": error_msg,
+        "traceback": traceback.format_exc() if os.getenv("DEBUG") else None
+    }

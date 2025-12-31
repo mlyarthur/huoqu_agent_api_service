@@ -8,8 +8,7 @@ import re
 from datetime import datetime
 import random
 import os
-from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY, OpenAIAgent_HQ, search_key_word_in_products, \
-    find_products_in_second_category, extract_json_simple
+from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY,OpenAIAgent_HQ,search_key_word_in_products,find_products_in_second_category,extract_json_simple,save_to_json
 import asyncio
 from service.logic.config.load_config import load_config
 from utils.reply import reply
@@ -243,5 +242,112 @@ async def huoya_generate_products_agent(salesman_id, keyword):
 
 
 async def huoqu_generate_products_agent(salesman_id, keyword):
+    #user_prompt = '''我需要牛奶，预算200元'''
+    #user_prompt = '''我需要牛奶，预算200元'''
+    context_path = CONFIG["context_path"].split(".json")[0] + f"_hq_{salesman_id}.json"
 
-    yield "dsvmnos9iaerbvneoiasrnvbwao;ierbvn aweo';rivnioaedswiV OSFADOIPVW NOIPARewnpiwsR"
+    if os.path.exists(context_path):
+        with open(context_path, 'r', encoding='utf-8') as f:
+            context = json.load(f)
+    else:
+        context = []
+
+    if len(context) > 20:
+        context = context[-20:]
+    
+    #从数据库中获取类别的信息
+    product_data = pd.read_csv(CONFIG["database_path"])
+
+    all_second_category_ids = product_data["二级分类ID"].tolist()
+    all_second_category_names = product_data["二级分类"].tolist()
+    all_second_category_ids_set = list(set(all_second_category_ids))
+    all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
+    all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
+    all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
+    all_second_category_result_string = all_second_category_result_string[:-1]
+
+
+    system_message_hq = f'''你是一智能方案的agent，你的职责是根据用户的需求为其量身打造一个或者多个方案，并通过多轮的互动逐渐组织答案。你的工作背景是为零售店/零售商品供货商的业务员推荐他们所需要的商品或者解决方案，你需要使用我们提供给你的工具从商品数据库中检索出你所需要的信息，并将这些信息最终转化为你的方案。
+    策略要求：
+    1. 不要妄想通过一步工具调用解决所有问题，可以探索潜在的多种解决方案，对数据库进行更丰富的探索。但是注意，你只有十次的互动机会。
+    2. 回答任何问题的时候你需要严格遵守ReACT的方法，先进行一定的思考，再给出结论或者进行工具调用，不要直接进行工具调用或者其他的操作。
+    最终回答的要求：
+    1. 如果客户的需求很明确，则为其针对性的提供方案。
+    2. 如果客户的需求可以存在多种方案或者其明确指定需要多种方案，则为其提供潜在的多种方案，并且为每一种方案总结优点以及缺点。
+    3. 最终输出的商品名称必须是数据库中对应的商品名称字段，不能仅仅是类别名称。
+    真实性和法律要求：
+    1. 所有的信息都必须做到真实来源于数据库中查询到的内容，而不是根据自己的常识编造。
+    2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则真实回答“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案。请等待相关商品上架后重新尝试查询”。
+    3. 如果互动历史中提供了相近商品的解决方案，则可以在如实告知客户我们没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
+    4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿返回用户“对不起，无法推荐”的信息。
+    文本格式要求：
+    1. 所有引用的商品或者形成的方案中的商品必须包含完整的商品名称（必须包含）、商品id（必须包含）以及其他你认为必要的信息。
+    2. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
+    工具调用策略：
+    1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
+    2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作。
+    已知数据库中所有存在的二级分类及其对应的id为{all_second_category_result_string}\n
+    结束规则：
+    1. 当你认为对用户的问题回答完全结束的时候，请在回答完全结束后紧接着回答一个<time to end>，如“经过全面分析，为您总结方案A和方案B。<time to end>”
+    2. 用户的输入至少应该包含需要的商品以及预算，当你认为用户的需求并不明确，比如输入一些不合理、不安全或者不完整的问题的时候，可以直接礼貌的提醒其进行更加准确的输入，并最后输出<time to end>结束。
+    比如：客户说的是不完整的信息“我要牛奶”，我们的回答应该类似于“请您进一步给出您的预算，以便我们进行更加精准的方案设计。<time to end>”
+    比如：客户说的是无意义的内容“12345”，我们的回答应该类似于“您输入的12345的需求并不明确，请您进一步完善需求。<time to end>”
+    比如：客户说的是和商品查询无关的内容“你是谁”，我们的回答应该类似于“你好啊，我是...。<time to end>”
+    '''
+
+    
+    function_map = {"find_products_in_second_category":find_products_in_second_category,
+                    "search_key_word_in_products":search_key_word_in_products}
+    # 初始化Agent[7](@ref)
+    agent_hq = OpenAIAgent_HQ(
+        base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
+        api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
+        model="kimi-k2",
+        function_map=function_map
+    )
+    
+    # 添加工具[1](@ref)
+    agent_hq.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
+                   用户：请查询食品类别的商品
+                   工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:0<|tool_call_argument_begin|>{"category_ids":[73,45,66,77,78]}<|tool_call_end|><|tool_calls_section_end|>''')
+    agent_hq.add_tool("search_key_word_in_products", search_key_word_in_products, '''这是一个用于帮你匹配包含特定关键词的商品的函数，帮助你精准定位具体的商品，其会将你所输入的关键词和商品库中所有商品的名称、品牌、规格进行匹配，并返回匹配到的商品。如果需要调用此函数，需要准备一个字典，字典中包含"keyword"和"category_ids"两个键，其中"keyword"对应的值为你需要查询的关键词的字符串，"category_ids"对应的值为你想搜索的二级分类范围（列表形式），如果你想在全局进行搜索，则输入空列表即可。以下为调用示例：
+                   用户：我需要你为我寻找肥皂相关产品
+                   工具调用范例：调用工具
+                   工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"肥皂", "category_ids":[1]]}<|tool_call_end|><|tool_calls_section_end|>
+                   用户：我需要你为我寻找所有康师傅的产品
+                   工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"康师傅", "category_ids":[]}<|tool_call_end|><|tool_calls_section_end|>)''')
+
+
+    for result in agent_hq.multi_chat(user_input=keyword,system_message=system_message_hq,context_path=context_path,max_round=10):
+        yield result
+
+        
+async def main():
+    #我需要牛奶，预算200元
+    #我需要进2000元的日常用品，包含尽可能广泛的商品
+    #我是一个老人，可怜可怜我，告诉我数据库里的所有吃的商品和喝的商品
+    """主函数，自动遍历所有 yield"""
+    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    
+    # ✅ 使用 async for 自动遍历所有 yield
+    stage_list = []
+    response_list = []
+    role_list = []
+    async for result in huoqu_generate_products_agent(
+        salesman_id="1",
+        keyword="我需要碳酸饮料、方便面和一些纸巾，成本200元"
+    ):  
+        result = eval(result)
+        # stage = result.get("stage", "未知阶段")
+        # role = result.get("role",None)#货涯和货渠
+        # response = result["result"]
+        # stage_list.append(stage)
+        # response_list.append(response)
+        # role_list.append(role)
+
+    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+
+    
+if __name__ == "__main__":
+    asyncio.run(main())
+
