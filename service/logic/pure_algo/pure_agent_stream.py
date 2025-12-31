@@ -16,7 +16,7 @@ from service.logic.config.load_config import load_config
 import json
 import re
 import traceback
-
+from openai import AsyncOpenAI
 
 CONFIG = load_config()
 
@@ -39,7 +39,7 @@ class OpenAIAgent_HQ:
         self.model = model
         self.function_map = function_map
         # 初始化OpenAI客户端[8](@ref)
-        self.client = openai.OpenAI(
+        self.client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url
         )
@@ -81,7 +81,7 @@ class OpenAIAgent_HQ:
         }
         self.history.append(record)
     
-    def _call_openai_api(self, messages: List[Dict[str, str]]) -> str:
+    async def _call_openai_api(self, messages: List[Dict[str, str]]) -> str:
         """
         调用OpenAI API[8](@ref)
         
@@ -92,7 +92,7 @@ class OpenAIAgent_HQ:
             API响应内容
         """
         try:
-            response = self.client.chat.completions.create(
+            response = await self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
                 max_tokens=10000
@@ -122,7 +122,7 @@ class OpenAIAgent_HQ:
         
         return messages
     
-    def chat(self,response, context_path:str) -> str:
+    async def chat(self,response, context_path:str) -> str:
         """
         主要聊天方法，处理用户输入并返回响应
         
@@ -190,7 +190,7 @@ class OpenAIAgent_HQ:
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
                         messages = read_json(context_path)
 
-                        response = self._call_openai_api(messages)
+                        response = await self._call_openai_api(messages)
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": response})
                         messages = read_json(context_path)
@@ -246,7 +246,7 @@ class OpenAIAgent_HQ:
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
             messages = read_json(context_path)
             
-            response = self._call_openai_api(messages)
+            response = await self._call_openai_api(messages)
             save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": response})
             messages = read_json(context_path)
@@ -279,7 +279,7 @@ class OpenAIAgent_HQ:
             
         return data
     
-    def multi_chat(self, user_input: str, system_message:str,context_path:str,max_round=10) -> str:
+    async def multi_chat(self, user_input: str, system_message:str,context_path:str,max_round=10) -> str:
         #try:
         save_to_json(json_path=context_path,
                     save_dict={"role": "user", "content": user_input})
@@ -293,7 +293,7 @@ class OpenAIAgent_HQ:
                     save_dict={"role": "system", "content": system_message})
         messages = read_json(context_path)
 
-        response = self._call_openai_api(messages)
+        response = await self._call_openai_api(messages)
         save_to_json(json_path=context_path,
                     save_dict={"role": "assistant", "content": response})
         messages = read_json(context_path)
@@ -359,7 +359,7 @@ class OpenAIAgent_HQ:
         
 
             for round in range(max_round):
-                chat_data = self.chat(context_path=context_path,response=response)
+                chat_data = await self.chat(context_path=context_path,response=response)
                 response = read_json(context_path)[-1]["content"]
                 yield json.dumps(chat_data)
                 #chat_data["data"]["reasoning"]["result"]#注意这里不需要保存上下文，因为chat中会保存，这里只要提取最后一句话的内容去判断有没有结束就可以了
@@ -373,7 +373,7 @@ class OpenAIAgent_HQ:
                         save_dict={"role": "system", "content": f"{interval_prompt}"})
                     messages = read_json(context_path)
 
-                    response = self._call_openai_api(messages)
+                    response = await self._call_openai_api(messages)
                     save_to_json(json_path=context_path,
                         save_dict={"role": "assistant", "content": response})
                     messages = read_json(context_path)

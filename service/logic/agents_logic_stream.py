@@ -318,7 +318,8 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
                    工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"康师傅", "category_ids":[]}<|tool_call_end|><|tool_calls_section_end|>)''')
 
 
-    for result in agent_hq.multi_chat(user_input=keyword,system_message=system_message_hq,context_path=context_path,max_round=10):
+    
+    async for result in agent_hq.multi_chat(user_input=keyword,system_message=system_message_hq,context_path=context_path,max_round=10):
         yield result
 
         
