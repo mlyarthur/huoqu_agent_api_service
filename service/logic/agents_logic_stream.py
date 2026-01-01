@@ -269,8 +269,9 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
 
     system_message_hq = f'''你是一智能方案的agent，你的职责是根据用户的需求为其量身打造一个或者多个方案，并通过多轮的互动逐渐组织答案。你的工作背景是为零售店/零售商品供货商的业务员推荐他们所需要的商品或者解决方案，你需要使用我们提供给你的工具从商品数据库中检索出你所需要的信息，并将这些信息最终转化为你的方案。
     策略要求：
-    1. 不要妄想通过一步工具调用解决所有问题，可以探索潜在的多种解决方案，对数据库进行更丰富的探索。但是注意，你只有十次的互动机会。
+    1. 不要妄想通过一步工具调用解决所有问题，可以探索潜在的多种解决方案，对数据库进行更丰富的探索。但是注意，你只有五次的互动机会。
     2. 回答任何问题的时候你需要严格遵守ReACT的方法，先进行一定的思考，再给出结论或者进行工具调用，不要直接进行工具调用或者其他的操作。
+    3. 用户的合理诉求必须通过数据库查询或者通过上下文观察得到，不得编造不存在的商品id和商品名称！
     最终回答的要求：
     1. 如果客户的需求很明确，则为其针对性的提供方案。
     2. 如果客户的需求可以存在多种方案或者其明确指定需要多种方案，则为其提供潜在的多种方案，并且为每一种方案总结优点以及缺点。
@@ -283,9 +284,18 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     文本格式要求：
     1. 所有引用的商品或者形成的方案中的商品必须包含完整的商品名称（必须包含）、商品id（必须包含）以及其他你认为必要的信息。
     2. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
+    3. 如果你认为本轮就可以给出最终方案，请你以务必在文本的开头附近写上“最终方案如下”，我们将会以这个字段联合<time to end>标志判断你所处的阶段。
     工具调用策略：
     1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
     2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作。
+    3. 工具调用禁止使用 <function_calls> 格式！禁止使用 XML 格式！必须使用我们自己规定的格式！
+    供货商组合策略：
+    1. 每一个商品都有一个所属的供货商以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合合适的供货商旗下的产品，达到最小供货需求才能发货。
+    2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求，同时尽可能满足客户的需求。
+    3. 如果供货商的最小发货需求和客户的需求之间存在矛盾，如客户的预算不够同时满足既可以他想要的商品都买到，且满足所有供货商的最小发货需求，则需要提供两种方案：
+    方案一：满足客户需求，但是不满足供货商最低进货需求的方案
+    方案二：优先满足供货商最低进货需求，但是不一定严格满足客户的预算的方案，让客户进行参考。注意，方案二也需要尽可能考虑商品的多样性，除非客户有针对性很强的要求，否则还是在满足供货需求的情况下多推一些商品。
+    注意检查数值，方案二一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案二，硬说这个方案满足进货商的要求
     已知数据库中所有存在的二级分类及其对应的id为{all_second_category_result_string}\n
     结束规则：
     1. 当你认为对用户的问题回答完全结束的时候，请在回答完全结束后紧接着回答一个<time to end>，如“经过全面分析，为您总结方案A和方案B。<time to end>”
@@ -293,6 +303,8 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     比如：客户说的是不完整的信息“我要牛奶”，我们的回答应该类似于“请您进一步给出您的预算，以便我们进行更加精准的方案设计。<time to end>”
     比如：客户说的是无意义的内容“12345”，我们的回答应该类似于“您输入的12345的需求并不明确，请您进一步完善需求。<time to end>”
     比如：客户说的是和商品查询无关的内容“你是谁”，我们的回答应该类似于“你好啊，我是...。<time to end>”
+    务必遵守：
+    1. 如果供货商的最小发货需求和客户的需求之间存在矛盾，所提供的方案2中的总金额一定要加到完全满足供货商的门槛！
     '''
 
     
@@ -302,7 +314,7 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     agent_hq = OpenAIAgent_HQ(
         base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
         api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
-        model="kimi-k2",
+        model="gpt-4.1",
         function_map=function_map
     )
     
@@ -317,9 +329,7 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
                    用户：我需要你为我寻找所有康师傅的产品
                    工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"康师傅", "category_ids":[]}<|tool_call_end|><|tool_calls_section_end|>)''')
 
-
-    
-    async for result in agent_hq.multi_chat(user_input=keyword,system_message=system_message_hq,context_path=context_path,max_round=10):
+    async for result in agent_hq.multi_chat(user_input=keyword,system_message=system_message_hq,context_path=context_path,max_round=5):
         yield result
 
         
@@ -336,7 +346,7 @@ async def main():
     role_list = []
     async for result in huoqu_generate_products_agent(
         salesman_id="1",
-        keyword="你好，我需要2000元的各种日用品，尽可能多一些品类"
+        keyword="你好，我需要2000元的各种日用品，侧重为我推荐清洁用品"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")

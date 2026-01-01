@@ -172,6 +172,13 @@ class OpenAIAgent_HQ:
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
             3. 如果需要调用工具，请严格遵守我们定义的工具调用的格式。
+            供货商组合策略：
+            1. 每一个商品都有一个所属的供货商以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合合适的供货商旗下的产品，达到最小供货需求才能发货。
+            2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求，同时尽可能满足客户的需求。
+            3. 如果供货商的最小发货需求和客户的需求之间存在矛盾，如客户的预算不够同时满足既可以他想要的商品都买到，且满足所有供货商的最小发货需求，则需要提供两种方案：
+            方案一：满足客户需求，但是不满足供货商最低进货需求的方案
+            方案二：优先满足供货商最低进货需求，但是不一定严格满足客户的预算的方案，让客户进行参考。注意，方案二也需要尽可能考虑商品的多样性，除非客户有针对性很强的要求，否则还是在满足供货需求的情况下多推一些商品。
+            注意检查数值，方案二一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案二，硬说这个方案满足进货商的要求。
             结束规则：
             1. 是否结束需要谨慎判断，不能匆匆结束。
             2. 如果本次回答结束时已经做出了对用户问题的全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则可以考虑结束
@@ -184,7 +191,8 @@ class OpenAIAgent_HQ:
             4. 最终给出的用户关心的问题不要使让其进一步检索某些类别，这应该是你需要考虑的问题，如果你认为还需要进一步检索某些类别的商品，就不要结束，不要输出<time to end>。这样就可以进入下一轮的检索！
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品;
-            2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称
+            2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称;
+            3.如果供货商的最小发货需求和客户的需求之间存在矛盾，所提供的方案2中的总金额一定要加到完全满足供货商的门槛！不能线下补差价，必须严格满足。
             '''
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -192,13 +200,14 @@ class OpenAIAgent_HQ:
 
                         response = await self._call_openai_api(messages)
                         save_to_json(json_path=context_path,
-                                     save_dict={"role": "system", "content": response})
+                                     save_dict={"role": "assistant", "content": response})
                         messages = read_json(context_path)
                         print(response)
 
                         final_state = "<time to end>" in response
 
                         if final_state:
+                            
                             data = {
                                 "code": 200,
                                 "msg": "ok",
@@ -221,26 +230,32 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 }
-                                
-
                     break
-                      
+
         else:
             print("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
             interval_prompt = '''你需要浏览一遍所有之前的历史记录，根据观察之前所有的结果决定是否进入最终的总结，还是进一步调用函数，获得更为全面的决策信息。如果决定进入最终的总结，请不要在结尾调用函数了，直接以正式且专业的口吻总结信息，形成方案，或者如实告知客户数据库暂时不存在满足需求的商品。方案中不要缺漏信息，不得包含数据库中没有包含的商品。如果需要调用函数，请总结还缺少什么信息，并调用函数。
             结束规则：
-            1. 如果上一轮对话已经做出了全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则请你进行最后的总结，并在回答结束后输出<time to end>
+            1. 如果上一轮对话已经做出了全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则请你进行最后的总结，注意，这段总结需要包含完整的方案，你的回答将直接展示给用户，并在回答结束后输出<time to end>
             2. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则请你进行最后的总结（礼貌的告诉用户数据库暂时没有满足需求的商品，请其等待新品上架后重新尝试），并在回答结束后输出<time to end>
-            3. 当决定结束的时候（也就是回答完全结束后输出<time to end>的时候），意味着你的回答就是最终用户看到的信息，请注意你的措辞，要正式工整。
+            3. 当决定结束的时候（也就是回答完全结束后输出<time to end>的时候），意味着你的回答就是最终用户看到的信息，需要把之前已经形成的方案进行总结，最终返回给客户，请注意你的措辞，要正式工整。
             工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
+            供货商组合策略：
+            1. 每一个商品都有一个所属的供货商以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合合适的供货商旗下的产品，达到最小供货需求才能发货。
+            2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求，同时尽可能满足客户的需求。
+            3. 如果供货商的最小发货需求和客户的需求之间存在矛盾，如客户的预算不够同时满足既可以他想要的商品都买到，且满足所有供货商的最小发货需求，则需要提供两种方案：
+            方案一：满足客户需求，但是不满足供货商最低进货需求的方案
+            方案二：优先满足供货商最低进货需求，但是不一定严格满足客户的预算的方案，让客户进行参考。注意，方案二也需要尽可能考虑商品的多样性，除非客户有针对性很强的要求，否则还是在满足供货需求的情况下多推一些商品。
+            注意检查数值，方案二一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案二，硬说这个方案满足进货商的要求。
             文本格式要求:
             1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
             2. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
             2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
+            3.如果供货商的最小发货需求和客户的需求之间存在矛盾，所提供的方案2中的总金额一定要加到完全满足供货商的门槛！不能线下补差价，必须严格满足。
             '''
             save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -279,7 +294,7 @@ class OpenAIAgent_HQ:
             
         return data
     
-    async def multi_chat(self, user_input: str, system_message:str,context_path:str,max_round=10) -> str:
+    async def multi_chat(self, user_input: str, system_message:str,context_path:str,max_round=5) -> str:
         #try:
         save_to_json(json_path=context_path,
                     save_dict={"role": "user", "content": user_input})
@@ -302,18 +317,64 @@ class OpenAIAgent_HQ:
 
         if "<time to end>" in response:
             if clean_agent_response_precise(response) != "":
-                yield json.dumps({
-                "code": 200,
-                "msg": "ok",
-                "data":{
-                    "reasoning":{
-                        "role":"1",
-                        "result": clean_agent_response_precise(response),
-                        "stage":"2"},
-                    "product": []
-                    }
-                })
-                print(response)
+
+                if "最终方案如下" in response:#代表这个方案是没有通过检索数据库直接给出来的，直接从上下文中提取的信息
+                    yield json.dumps({
+                    "code": 200,
+                    "msg": "ok",
+                    "data":{
+                        "reasoning":{
+                            "role":"1",
+                            "result": "方案整理成功，正在提取商品信息，请稍等...",
+                            "stage":"1"},
+                        "product": []
+                        }
+                    })
+                    #如果结束，需要额外的一步去总结商品
+                    print("方案整理成功，正在提取商品信息，请稍等...")
+                    system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，这段对话的最后由智能体给出了一个潜在的方案。我需要你提取出最终的方案中所包含的商品名称和商品id。
+                    我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称和商品id两个键值对，其中商品id为int格式，商品名称为字符串格式，以下是一个例子：
+                    [{"product_id":商品id,"product_name":商品名称}]
+                    我需要你提取出的所有商品名称和商品id均来自于最终的一个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。
+                    你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
+                    如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
+                    messages = read_json(context_path)
+                    messages_pruduct_extract = messages.copy()
+                    messages_pruduct_extract.append({"role": "system", "content": system_prompt_pruduct_extract})
+                    messages_pruduct_extract = messages_pruduct_extract[-min(5,len(messages_pruduct_extract)):]
+                    response = await self._call_openai_api(messages_pruduct_extract)
+                    try:
+                        product_dict = extract_json_simple(response)
+                    except Exception as e:
+                        product_dict = []
+                    
+                    yield json.dumps({
+                    "code": 200,
+                    "msg": "ok",
+                    "data":{
+                        "reasoning":{
+                            "role":"1",
+                            "result": clean_agent_response_precise(response),
+                            "stage":"2"},
+                        "product": product_dict
+                        }
+                    })
+                    print(response)
+
+                else:#代表这个回答是要求客户给出更加详细的提问的
+                    yield json.dumps({
+                    "code": 200,
+                    "msg": "ok",
+                    "data":{
+                        "reasoning":{
+                            "role":"1",
+                            "result": clean_agent_response_precise(response),
+                            "stage":"2"},
+                        "product": []
+                        }
+                    })
+
+                    print(response)
             else:
                 yield json.dumps({
                 "code": 200,
@@ -361,14 +422,57 @@ class OpenAIAgent_HQ:
             for round in range(max_round):
                 chat_data = await self.chat(context_path=context_path,response=response)
                 response = read_json(context_path)[-1]["content"]
-                yield json.dumps(chat_data)
-                #chat_data["data"]["reasoning"]["result"]#注意这里不需要保存上下文，因为chat中会保存，这里只要提取最后一句话的内容去判断有没有结束就可以了
-
+                if chat_data["data"]["reasoning"]["stage"] != "2":#这里拦截最终回答，因为最终回答需要进一步整理商品信息
+                    yield json.dumps(chat_data)
+                
 
                 if chat_data["data"]["reasoning"]["stage"] == "2":
+                    yield json.dumps({
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": "方案整理成功，正在整理相关商品信息，请稍等...",
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            })
+                    #如果结束，需要额外的一步去总结商品
+                    print("方案整理成功，正在提取商品信息，请稍等...")
+                    system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，这段对话的最后由智能体给出了一个潜在的方案。我需要你提取出最终的方案中所包含的商品名称和商品id。
+                    我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称和商品id两个键值对，其中商品id为int格式，商品名称为字符串格式，以下是一个例子：
+                    [{"product_id":商品id,"product_name":商品名称}]
+                    我需要你提取出的所有商品名称和商品id均来自于最终的一个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。
+                    你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
+                    如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
+                    messages = read_json(context_path)
+                    messages_pruduct_extract = messages.copy()
+                    messages_pruduct_extract.append({"role": "system", "content": system_prompt_pruduct_extract})
+                    messages_pruduct_extract = messages_pruduct_extract[-min(5,len(messages_pruduct_extract)):]
+                    response = await self._call_openai_api(messages_pruduct_extract)
+                    try:
+                        product_dict = extract_json_simple(response)
+                    except Exception as e:
+                        product_dict = []
+                    chat_data["data"]["product"] = product_dict
+                    yield json.dumps(chat_data)
+                    print(response)
                     break
                 if round == max_round -1:
-                    interval_prompt = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。若你感觉无法给出有效的回答，请说：抱歉，我暂时无法为您提供有价值的信息'''
+                    interval_prompt = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。若你感觉无法给出有效的回答，请说：抱歉，我暂时无法为您提供有价值的信息。
+                    供货商组合策略：
+                    1. 每一个商品都有一个所属的供货商以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合合适的供货商旗下的产品，达到最小供货需求才能发货。
+                    2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求，同时尽可能满足客户的需求。
+                    3. 如果供货商的最小发货需求和客户的需求之间存在矛盾，如客户的预算不够同时满足既可以他想要的商品都买到，且满足所有供货商的最小发货需求，则需要提供两种方案：
+                    方案一：满足客户需求，但是不满足供货商最低进货需求的方案
+                    方案二：优先满足供货商最低进货需求，但是不一定严格满足客户的预算的方案，让客户进行参考。注意，方案二也需要尽可能考虑商品的多样性，除非客户有针对性很强的要求，否则还是在满足供货需求的情况下多推一些商品。
+                    注意检查数值，方案二一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案二，硬说这个方案满足进货商的要求
+                    严格遵守：
+                    1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
+                    2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
+                    3.如果有你还没有来得及去检索的商品，不要编造其商品名称和id，并不要编造价格，因为所有的价格都必须要严格来自于我们的数据库。你可以建议用户进一步查询，而不是给一个编造的结果。
+                    4.如果供货商的最小发货需求和客户的需求之间存在矛盾，所提供的方案2中的总金额一定要加到完全满足供货商的门槛！不能线下补差价，必须严格满足。'''
                     save_to_json(json_path=context_path,
                         save_dict={"role": "system", "content": f"{interval_prompt}"})
                     messages = read_json(context_path)
@@ -556,8 +660,6 @@ class OpenAIAgent_HY:
             Agent的响应文本
         """
 
-        
-            
         return None
     
     def multi_chat(self, user_input: str, system_message:str,max_round=10,messages=[]) -> str:
@@ -668,13 +770,13 @@ def find_products_in_second_category(para:dict):
 
         # 假设您的DataFrame名为 product_data
         # 提取所需的列：商品名称、品牌、规格、进价、售价
-        selected_columns = ["商品名称","商品id", "品牌", "规格", "进价","二级分类"]
+        selected_columns = ["商品名称","商品id", "品牌", "规格", "进价","二级分类","供货商ID","供货商最小发货货值"]
         product_subset = filtered_data[selected_columns]
 
         # 生成紧凑的单行格式
         compact_lines = []
         for index, row in product_subset.iterrows():
-            line = f"商品名称：{row['商品名称']} | 商品id: {row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']}"
+            line = f"商品名称：{row['商品名称']} | 商品id：{row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']} | 供货商ID：{row['供货商ID']} | 供货商最小发货货值：{row['供货商最小发货货值']}"
             compact_lines.append(line)
 
         # 合并所有行
@@ -764,7 +866,7 @@ def search_key_word_in_products(para:dict):
     # 生成紧凑的单行格式
     compact_lines = []
     for index, row in matched_products.iterrows():
-        line = f"商品名称：{row['商品名称']} | 商品id: {row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']}"
+        line = f"商品名称：{row['商品名称']} | 商品id：{row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']} | 供货商ID：{row['供货商ID']} | 供货商最小发货货值：{row['供货商最小发货货值']}"
         compact_lines.append(line)
 
     # 合并所有行
@@ -867,8 +969,8 @@ def read_json(json_path):
     if os.path.exists(json_path):
         with open(json_path, 'r', encoding='utf-8') as f:
             context = json.load(f)
-        if len(context) > 30:
-            context = context[-30:]
+        if len(context) > 15:
+            context = context[-15:]
     
     else:
         context = []
