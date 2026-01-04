@@ -334,6 +334,18 @@ class OpenAIAgent_HQ:
                                 "data":{
                                     "reasoning":{
                                         "role":"1",
+                                        "result": clean_agent_response_precise(response),
+                                        "stage":"1"},
+                                    "product": []
+                                    }
+                                })
+                        logger.info(response)
+                        yield json.dumps({
+                                "code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{
+                                        "role":"1",
                                         "result": "数据库浏览完成，正在生成方案，请稍等...",
                                         "stage":"1"},
                                     "product": []
@@ -563,6 +575,7 @@ class OpenAIAgent_HQ:
                                     "product": product_dict
                                     }
                                 })
+
                         logger.info(response)
                         break
                     if round == max_round -1:
@@ -1327,9 +1340,9 @@ def read_json(json_path):
     if os.path.exists(json_path):
         with open(json_path, 'r', encoding='utf-8') as f:
             context = json.load(f)
-        context = keep_only_last_system_message(context)
-        if len(context) > 15:
-            context = context[-15:]
+        #context = keep_only_last_system_message(context)
+        if len(context) > 30:
+            context = context[-30:]
 
     else:
         context = []
