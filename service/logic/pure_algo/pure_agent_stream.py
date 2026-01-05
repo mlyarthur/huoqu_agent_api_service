@@ -468,7 +468,7 @@ class OpenAIAgent_HQ:
 
             if "<time to end>" in response:
                 if clean_agent_response_precise(response) != "":
-                    import pdb;pdb.set_trace()
+
                     if "最终方案如下" in response:#代表这个方案是没有通过检索数据库直接给出来的，直接从上下文中提取的信息
                         yield json.dumps({
                                 "code": 200,
@@ -481,7 +481,7 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 })
-                        import pdb;pdb.set_trace()
+
                         logger.info(response)
                         yield json.dumps({
                                 "code": 200,
@@ -494,7 +494,7 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 })
-                        import pdb;pdb.set_trace()
+
                         pass_cali = False
                         max_try = 3
                         n_try = 0
@@ -512,7 +512,7 @@ class OpenAIAgent_HQ:
                             messages_extract = messages.copy()
                             messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
                             response = await self._call_openai_api(messages_extract)
-                            import pdb;pdb.set_trace()
+
                             try:
                                 product_dict = extract_json_simple(response)
                             except Exception as e:
