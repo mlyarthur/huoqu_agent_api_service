@@ -337,12 +337,13 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     async for result in agent_hq.multi_chat(user_input=keyword,system_message=system_message_hq,context_path=context_path,max_round=5):
         yield result
 
-        
+
 async def main():
     #我需要牛奶，预算200元
     #我需要进2000元的日常用品，包含尽可能广泛的商品
     #我是一个老人，可怜可怜我，告诉我数据库里的所有吃的商品和喝的商品
     #你好，我需要方便面、碳酸饮料、纯牛奶、日常清洁用品，共5000元预算
+    #你好，我需要方便面、碳酸饮料、纯牛奶、日常清洁用品，共1000元预算
     """主函数，自动遍历所有 yield"""
     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
@@ -351,8 +352,8 @@ async def main():
     response_list = []
     role_list = []
     async for result in huoqu_generate_products_agent(
-        salesman_id="123404",
-        keyword="为我推荐500元的纯牛奶和日用品"
+        salesman_id="123415",
+        keyword="我需要牛奶，预算提升到400元"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")

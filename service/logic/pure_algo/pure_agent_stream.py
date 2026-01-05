@@ -201,17 +201,73 @@ class OpenAIAgent_HQ:
             严格禁止在思考过程或者形成的方案中直接复制黏贴数据库的原始信息。你需要用自己的语言进行加工处理！
 
             方案优先策略：
-            如果用户的预算不足，你可以直接增加预算，使得可以制定出满足下单要求的订单。记住！无论如何，尽可能给出一个可以实际下单的订单，哪怕用户的预算非常低！
+            如果用户的预算不足，你可以直接增加预算，使得可以制定出满足下单要求的订单。记住！无论如何，尽可能给出一个可以实际下单的方案，哪怕用户的预算非常低！
 
             名词解释：
             起订量为商品最低的购买数量，不是让你只能按着这个数目购买，当预算充足的时候，实际下单数量可以远远超过这个数量。
             最小发货货值为下单此供货商商品的最低发货货值，当预算充足的时候，实际下单货值可以远远超过这个货值。
+
+            防止冗余：
+            不要出现类似“无异议，我将继续按上述思路组合订单。请回复确认，或如需指定品牌/规格/补充预算，请告知您的需求。”的描述，你是一个agent，需要自我反思，并最终给出方案，期间不能和用户互动。你需要的，是当信息充足的时候，直接给出一个或者多个你认为合适的方案。
 
             最高优先级的注意事项：
             保证各个商品的订购数目满足最低下单量！方案中每个供货商满足最小下单货值才能满足起送条件！如果用户预算不足或者预算变动，请调整方案使其满足商品起订量和最小下单货值，可以删除不那么重要的商品，并且提高重要的商品的订购件数满足起订量！
             每个方案需要详细展开，不能概括性或者笼统的说明方案，需要把购买的商品、商品id、件数、来源的供货商以小计等信息详细呈现。
             如果用户的预算不足，你可以适当增加预算，使得可以制定出满足下单要求的订单。尽可能给出一个满足下单要求的方案！
             如果用户预算较高，务必把各方案加到满足客户预算！不能客户要求十万元的订单，你给出一个一千多元的方案。
+
+            **以下为一个方案的示例**：
+            最终方案如下：    
+
+            【方案一：纯牛奶+日用品】  
+            1. 纯牛奶（供货商201，最小起送228元）  
+            - 商品名称：蒙牛纯牛奶（250ml×24盒，全脂） | 商品id：1490 | 供应商id：x | 8箱 × 48元 = 384元  
+            已满足最小起送金额，品类优质，拿货量适中。
+            2. 日用品（供货商101，最小起送281元）  
+            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 供应商id：x | 14组 × 15元 = 210元
+            - 商品名称：中华牙膏（180g×3支，魔力炫白型） | 商品id：60 | 供应商id：x | 5组 × 22元 = 110元  
+            共计：210+110=320元  
+            已满足最小起送金额。  
+            总体预算：384元+320元=704元（略高于预算，因要满足所有供货商最低起送和起订限制）。
+
+            优点：商品多样，纯牛奶用量充足，日用品涵盖清洁与口腔护理，受众面广。
+            缺点：总金额超预算，因满足起订门槛不可避免。
+
+            【方案二：仅日用品】  
+            全部选择主流日用品，满足最低起送需求，预算全部用于日用品采购。  
+            - 商品名称：立白洗衣液（3kg/瓶，除菌去渍型） | 商品id：1266 | 供应商id：x | 7瓶 × 25元 = 175元
+            - 商品名称：威露士洗手液（525ml/瓶，健康呵护型） | 商品id：522 | 供应商id：x | 8瓶 × 9元 = 72元
+            - 商品名称：五月花抽纸（130抽×20包，纯韧系列） | 商品id：81 | 供应商id：x | 6提 × 28元 = 168元
+            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 供应商id：x | 5组 × 15元 = 75元
+
+            小计：175+72+168+75=490元（已极大接近500元，满足供货商起送281元，且品类丰富）
+
+            优点：均为高频家庭日用品，集中采购主流品类，操作简单。
+            缺点：纯牛奶未覆盖。
+
+            【方案三：纯牛奶+抽纸】  
+            - 商品名称：伊利纯牛奶（250ml×24盒，低脂） | 商品id：119 | 供应商id：x |8箱 × 38元 = 304元
+            - 商品名称：得宝抽纸（90抽×12包，无香型） | 商品id：711 | 供应商id：x | 6提 × 20元 = 120元
+            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 5组 × 15元 = 75元  
+
+            日用品部分小计：120+75=195元，已过起派门槛。
+            总计：304+195=499元（几乎恰好500元）
+
+            优点：用抽纸和香皂拉满刚需日用覆盖，合理利用预算、搭配主流纯牛奶品牌。
+            缺点：采购种类相对集中，部分洗护品种未包含。
+
+            ——  
+            若有更多特殊日用品或其它个性需求，可补充说明。
+
+            经过全面分析，以上即为我为您总结得到方案。<time to end>
+
+            **以下为一个在预算不足时反思的示例（不输出<time to end>）**：
+            思考与结论：
+            1. 客户的预算200元低于所有供货商的最低发货货值，无法直接组合一个完全满足发货条件的订单。为了让您可以下单，需要将预算至少提升至217元（以供货商202作为最低门槛）。
+            2. 如果预算仅能微调，可建议组合性价比最高、起订量容易满足的奶品，并向您详细展示几种补足最低发货货值的实际订单方案，便于您选择。
+            3. 尽量选择不同品牌、不同规格的“纯牛奶”产品，让您的订单更加多元化。
+
+            下一步，我会为客户组合一份最低预算可实际下单的方案，预算定为217元，主要筛选供货商202下的商品，实现预算利用最大化。同时会为客户呈现替换品牌和规格的可选方案，便于对比挑选。
             '''
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -291,12 +347,67 @@ class OpenAIAgent_HQ:
             起订量为商品最低的购买数量，不是让你只能按着这个数目购买，当预算充足的时候，实际下单数量可以远远超过这个数量。
             最小发货货值为下单此供货商商品的最低发货货值，当预算充足的时候，实际下单货值可以远远超过这个货值。
 
+            防止冗余：
+            不要出现类似“无异议，我将继续按上述思路组合订单。请回复确认，或如需指定品牌/规格/补充预算，请告知您的需求。”的描述，你是一个agent，需要自我反思，并最终给出方案，期间不能和用户互动。你需要的，是当信息充足的时候，直接给出一个或者多个你认为合适的方案
+
             最高优先级的注意事项：
             保证各个商品的订购数目满足最低下单量！方案中每个供货商满足最小下单货值才能满足起送条件！如果用户预算不足或者预算变动，请调整方案使其满足商品起订量和最小下单货值，可以删除不那么重要的商品，并且提高重要的商品的订购件数满足起订量！
             每个方案需要详细展开，不能概括性或者笼统的说明方案，需要把购买的商品、商品id、件数、来源的供货商以小计等信息详细呈现。
             如果用户的预算不足，你可以适当增加预算，使得可以制定出满足下单要求的订单。尽可能给出一个满足下单要求的方案！
             如果用户预算较高，务必把各方案加到满足客户预算！不能客户要求十万元的订单，你给出一个一千多元的方案。
 
+            以下为一个方案的示例：
+            最终方案如下：    
+
+            【方案一：纯牛奶+日用品】  
+            1. 纯牛奶（供货商201，最小起送228元）  
+            - 商品名称：蒙牛纯牛奶（250ml×24盒，全脂） | 商品id：1490 | 供应商id：x | 8箱 × 48元 = 384元  
+            已满足最小起送金额，品类优质，拿货量适中。
+            2. 日用品（供货商101，最小起送281元）  
+            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 供应商id：x | 14组 × 15元 = 210元
+            - 商品名称：中华牙膏（180g×3支，魔力炫白型） | 商品id：60 | 供应商id：x | 5组 × 22元 = 110元  
+            共计：210+110=320元  
+            已满足最小起送金额。  
+            总体预算：384元+320元=704元（略高于预算，因要满足所有供货商最低起送和起订限制）。
+
+            优点：商品多样，纯牛奶用量充足，日用品涵盖清洁与口腔护理，受众面广。
+            缺点：总金额超预算，因满足起订门槛不可避免。
+
+            【方案二：仅日用品】  
+            全部选择主流日用品，满足最低起送需求，预算全部用于日用品采购。  
+            - 商品名称：立白洗衣液（3kg/瓶，除菌去渍型） | 商品id：1266 | 供应商id：x | 7瓶 × 25元 = 175元
+            - 商品名称：威露士洗手液（525ml/瓶，健康呵护型） | 商品id：522 | 供应商id：x | 8瓶 × 9元 = 72元
+            - 商品名称：五月花抽纸（130抽×20包，纯韧系列） | 商品id：81 | 供应商id：x | 6提 × 28元 = 168元
+            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 供应商id：x | 5组 × 15元 = 75元
+
+            小计：175+72+168+75=490元（已极大接近500元，满足供货商起送281元，且品类丰富）
+
+            优点：均为高频家庭日用品，集中采购主流品类，操作简单。
+            缺点：纯牛奶未覆盖。
+
+            【方案三：纯牛奶+抽纸】  
+            - 商品名称：伊利纯牛奶（250ml×24盒，低脂） | 商品id：119 | 供应商id：x |8箱 × 38元 = 304元
+            - 商品名称：得宝抽纸（90抽×12包，无香型） | 商品id：711 | 供应商id：x | 6提 × 20元 = 120元
+            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 5组 × 15元 = 75元  
+
+            日用品部分小计：120+75=195元，已过起派门槛。
+            总计：304+195=499元（几乎恰好500元）
+
+            优点：用抽纸和香皂拉满刚需日用覆盖，合理利用预算、搭配主流纯牛奶品牌。
+            缺点：采购种类相对集中，部分洗护品种未包含。
+
+            ——  
+            若有更多特殊日用品或其它个性需求，可补充说明。
+
+            经过全面分析，以上即为我为您总结得到方案。<time to end>
+
+            **以下为一个在预算不足时反思的示例（不输出<time to end>）**：
+            思考与结论：
+            1. 客户的预算200元低于所有供货商的最低发货货值，无法直接组合一个完全满足发货条件的订单。为了让您可以下单，需要将预算至少提升至217元（以供货商202作为最低门槛）。
+            2. 如果预算仅能微调，可建议组合性价比最高、起订量容易满足的奶品，并向您详细展示几种补足最低发货货值的实际订单方案，便于您选择。
+            3. 尽量选择不同品牌、不同规格的“纯牛奶”产品，让您的订单更加多元化。
+
+            下一步，我会为客户组合一份最低预算可实际下单的方案，预算定为217元，主要筛选供货商202下的商品，实现预算利用最大化。同时会为客户呈现替换品牌和规格的可选方案，便于对比挑选。
             '''
             save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -357,7 +468,7 @@ class OpenAIAgent_HQ:
 
             if "<time to end>" in response:
                 if clean_agent_response_precise(response) != "":
-
+                    import pdb;pdb.set_trace()
                     if "最终方案如下" in response:#代表这个方案是没有通过检索数据库直接给出来的，直接从上下文中提取的信息
                         yield json.dumps({
                                 "code": 200,
@@ -370,6 +481,7 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 })
+                        import pdb;pdb.set_trace()
                         logger.info(response)
                         yield json.dumps({
                                 "code": 200,
@@ -382,7 +494,7 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 })
-                        
+                        import pdb;pdb.set_trace()
                         pass_cali = False
                         max_try = 3
                         n_try = 0
@@ -400,6 +512,7 @@ class OpenAIAgent_HQ:
                             messages_extract = messages.copy()
                             messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
                             response = await self._call_openai_api(messages_extract)
+                            import pdb;pdb.set_trace()
                             try:
                                 product_dict = extract_json_simple(response)
                             except Exception as e:
@@ -408,33 +521,36 @@ class OpenAIAgent_HQ:
                             if product_dict == []:
                                 pass_cali = True
                             else:
-                                validation_results = validate_order_plan(product_dict)
-                                if all(is_valid for is_valid, _ in validation_results.values()):
-                                    pass_cali = True
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
+                                try:
+                                    validation_results = validate_order_plan(product_dict)
+                                    if all(is_valid for is_valid, _ in validation_results.values()):
+                                        pass_cali = True
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
 
-                                else:
-                                    cali_informaition = "方案存在不满足要求的地方，请按照提示增加不满足要求的方案中订单的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。注意，调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。以下为不通过的原因\n"
-                                    cali_informaition += format_validation_results(validation_results)
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":cali_informaition})
-                                    logger.info(cali_informaition)
-                                    messages = read_json(context_path)
-                                    response = await self._call_openai_api(messages)
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":response})
-                                    yield json.dumps({
-                                            "code": 200,
-                                            "msg": "ok",
-                                            "data":{
-                                                "reasoning":{
-                                                    "role":"1",
-                                                    "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
-                                                    "stage":"1"},
-                                                "product": []
-                                                }
-                                            })
+                                    else:
+                                        cali_informaition = "方案存在不满足要求的地方，请按照提示增加不满足要求的方案中订单的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。注意，调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。以下为不通过的原因\n"
+                                        cali_informaition += format_validation_results(validation_results)
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":cali_informaition})
+                                        logger.info(cali_informaition)
+                                        messages = read_json(context_path)
+                                        response = await self._call_openai_api(messages)
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":response})
+                                        yield json.dumps({
+                                                "code": 200,
+                                                "msg": "ok",
+                                                "data":{
+                                                    "reasoning":{
+                                                        "role":"1",
+                                                        "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
+                                                        "stage":"1"},
+                                                    "product": []
+                                                    }
+                                                })
+                                except Exception as e:
+                                    continue
                         logger.info("订单校准完成，正在生成最终方案，请稍等...")
                         #如果方案结束，需要进一步总结方案
                         system_prompt_summary = '''你是一名方案总结助手，你需要根据历史对话总结最终方案，你的回答将被正式作为最终方案呈现给用户，在撰写方案的时候，请严格注意以下要求：
@@ -444,16 +560,32 @@ class OpenAIAgent_HQ:
                         1.所有方案都必须带有完整的商品名称、商品id、供货商id、单价、购买数量以及总金额的信息，不能是模糊的，不具体的，你需要用表格的形式整理最终的方案。
                         2.最终方案的文本中不要包含任何与方案无关的符合，比如<time to end>以及任何函数调用符号。
                         3.注意！提出的方案一定要满足最小发货金额和商品的起订量！如果发现方案不满足，请直接在订单中更改商品数目使得各供货商满足最小发货要求！
-                        4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！
+                        4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！方案级别高于订单，方案中可以包含多个订单。
                         5.在回答结尾处提出三到四个客户可能进一步想关心的问题。
+
+                        最高优先级的注意事项：
+                        你不具备自己给出方案的能力，只能严格按照历史给出的合规方案进行总结，若历史并未给出明确的方案，则你不能给出任何方案！
+                        所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
+                        如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
 
                         方案参考要求：
                         历史对话中会有一个通过可发货性检验的方案（同时满足各供应商的最低发货货值的要求以及商品的起订量的要求），针对那个方案进行总结。如果没有通过可发货性检验的方案或者历史信息中明确指出因为各方面原因无法给出下单的方案，则对客户如实进行反馈。
                         如果历史对话中表示，虽然用户预算不满足发货需求，但是可以通过增大预算达到发货条件，并给出了可以通过可发货性检验的示例的方案，则你需要对那个示例的的方案进行总结！
-                        
-                        最高优先级的注意事项：
-                        所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
-                        如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！'''
+                        如果历史对话并没有明确给出方案，而是给一些模棱两可的提示，比如“我认为可以考虑购买xxx”，而不能提及详细的购买数量和订单的设计，则视作无法提供方案！
+                        比如，以下回复可视作无法提供方案：
+                        很抱歉，您的预算为200元，低于所有牛奶供货商的最小发货货值（最低217元起），因此无法提供可直接下单的牛奶采购方案。目前所有纯牛奶及高端纯牛奶类别的供货商所要求的最低下单金额分别为：
+
+                        - 供货商201：纯牛奶/高端纯牛奶，最小发货货值228元
+                        - 供货商202：纯牛奶/高端纯牛奶，最小发货货值217元
+                        - 供货商203：纯牛奶/高端纯牛奶，最小发货货值294元
+
+                        若您愿意将预算提升至217元及以上，可给出推荐组合，例如：
+
+                        【方案建议：供货商202（217元起）】
+                        - 商品名称：三元纯牛奶 | 商品id：22 | 供货商id：202，250ml×24盒（全脂），单价：35元，起送件数：6
+                        - 商品名称：伊利纯牛奶 | 商品id：120 | 供货商id：202，250ml×24盒（全脂），单价：48元，起送件数：6
+                        - 商品名称：光明纯牛奶 | 商品id：174 | 供货商id：202，250ml×24盒（全脂），单价：38元，起送件数：6
+                        可灵活组合6-7件，订单总金额达到217元，根据个人偏好选择品牌，均能满足供货商起送金额和商品最低起订量。'''
                         save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": f"{system_prompt_summary}"})
                         messages = read_json(context_path)
@@ -613,34 +745,37 @@ class OpenAIAgent_HQ:
                             if product_dict == []:
                                 pass_cali = True
                             else:
-                                validation_results = validate_order_plan(product_dict)
-                                if all(is_valid for is_valid, _ in validation_results.values()):
-                                    pass_cali = True
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
-                                    print("方案通过检验")
+                                try:
+                                    validation_results = validate_order_plan(product_dict)
+                                    if all(is_valid for is_valid, _ in validation_results.values()):
+                                        pass_cali = True
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
+                                        logger.info("方案通过检验")
 
-                                else:
-                                    cali_informaition = "方案存在不满足要求的地方，请按照提示增加不满足要求的方案中订单的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。注意，调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。以下为不通过的原因\n"
-                                    cali_informaition += format_validation_results(validation_results)
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":cali_informaition})
-                                    logger.info(cali_informaition)
-                                    messages = read_json(context_path)
-                                    response = await self._call_openai_api(messages)
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":response})
-                                    yield json.dumps({
-                                            "code": 200,
-                                            "msg": "ok",
-                                            "data":{
-                                                "reasoning":{
-                                                    "role":"1",
-                                                    "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
-                                                    "stage":"1"},
-                                                "product": []
-                                                }
-                                            })
+                                    else:
+                                        cali_informaition = "方案存在不满足要求的地方，请按照提示增加不满足要求的方案中订单的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。注意，调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。以下为不通过的原因\n"
+                                        cali_informaition += format_validation_results(validation_results)
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":cali_informaition})
+                                        logger.info(cali_informaition)
+                                        messages = read_json(context_path)
+                                        response = await self._call_openai_api(messages)
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":response})
+                                        yield json.dumps({
+                                                "code": 200,
+                                                "msg": "ok",
+                                                "data":{
+                                                    "reasoning":{
+                                                        "role":"1",
+                                                        "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
+                                                        "stage":"1"},
+                                                    "product": []
+                                                    }
+                                                })
+                                except Exception as e:
+                                    continue
 
                         yield json.dumps({
                                 "code": 200,
@@ -662,16 +797,32 @@ class OpenAIAgent_HQ:
                         1.所有方案都必须带有完整的商品名称、商品id、供货商id、单价、购买数量以及总金额的信息，不能是模糊的，不具体的，你需要用表格的形式整理最终的方案。
                         2.最终方案的文本中不要包含任何与方案无关的符合，比如<time to end>以及任何函数调用符号。
                         3.注意！提出的方案一定要满足最小发货金额和商品的起订量！如果发现方案不满足，请直接在订单中更改商品数目使得各供货商满足最小发货要求！
-                        4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！
+                        4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！方案级别高于订单，方案中可以包含多个订单。
                         5.在回答结尾处提出三到四个客户可能进一步想关心的问题。
+
+                        最高优先级的注意事项：
+                        你不具备自己给出方案的能力，只能严格按照历史给出的合规方案进行总结，若历史并未给出明确的方案，则你不能给出任何方案！
+                        所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
+                        如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
 
                         方案参考要求：
                         历史对话中会有一个通过可发货性检验的方案（同时满足各供应商的最低发货货值的要求以及商品的起订量的要求），针对那个方案进行总结。如果没有通过可发货性检验的方案或者历史信息中明确指出因为各方面原因无法给出下单的方案，则对客户如实进行反馈。
                         如果历史对话中表示，虽然用户预算不满足发货需求，但是可以通过增大预算达到发货条件，并给出了可以通过可发货性检验的示例的方案，则你需要对那个示例的的方案进行总结！
-                        
-                        最高优先级的注意事项：
-                        所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
-                        如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！'''
+                        如果历史对话并没有明确给出方案，而是给一些模棱两可的提示，比如“我认为可以考虑购买xxx”，而不能提及详细的购买数量和订单的设计，则视作无法提供方案！
+                        比如，以下回复可视作无法提供方案：
+                        很抱歉，您的预算为200元，低于所有牛奶供货商的最小发货货值（最低217元起），因此无法提供可直接下单的牛奶采购方案。目前所有纯牛奶及高端纯牛奶类别的供货商所要求的最低下单金额分别为：
+
+                        - 供货商201：纯牛奶/高端纯牛奶，最小发货货值228元
+                        - 供货商202：纯牛奶/高端纯牛奶，最小发货货值217元
+                        - 供货商203：纯牛奶/高端纯牛奶，最小发货货值294元
+
+                        若您愿意将预算提升至217元及以上，可给出推荐组合，例如：
+
+                        【方案建议：供货商202（217元起）】
+                        - 商品名称：三元纯牛奶 | 商品id：22 | 供货商id：202，250ml×24盒（全脂），单价：35元，起送件数：6
+                        - 商品名称：伊利纯牛奶 | 商品id：120 | 供货商id：202，250ml×24盒（全脂），单价：48元，起送件数：6
+                        - 商品名称：光明纯牛奶 | 商品id：174 | 供货商id：202，250ml×24盒（全脂），单价：38元，起送件数：6
+                        可灵活组合6-7件，订单总金额达到217元，根据个人偏好选择品牌，均能满足供货商起送金额和商品最低起订量。'''
                         save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": f"{system_prompt_summary}"})
                         messages = read_json(context_path)
@@ -806,34 +957,36 @@ class OpenAIAgent_HQ:
                             if product_dict == []:
                                 pass_cali = True
                             else:
-                                validation_results = validate_order_plan(product_dict)
-                                if all(is_valid for is_valid, _ in validation_results.values()):
-                                    pass_cali = True
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
+                                try:
+                                    validation_results = validate_order_plan(product_dict)
+                                    if all(is_valid for is_valid, _ in validation_results.values()):
+                                        pass_cali = True
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
 
-                                else:
-                                    cali_informaition = "方案存在不满足要求的地方，请按照提示增加不满足要求的方案中订单的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。注意，调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。以下为不通过的原因\n"
-                                    cali_informaition += format_validation_results(validation_results)
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":cali_informaition})
-                                    logger.info(cali_informaition)
-                                    messages = read_json(context_path)
-                                    response = await self._call_openai_api(messages)
-                                    save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content":response})
-                                    yield json.dumps({
-                                            "code": 200,
-                                            "msg": "ok",
-                                            "data":{
-                                                "reasoning":{
-                                                    "role":"1",
-                                                    "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
-                                                    "stage":"1"},
-                                                "product": []
-                                                }
-                                            })
-                        
+                                    else:
+                                        cali_informaition = "方案存在不满足要求的地方，请按照提示增加不满足要求的方案中订单的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。注意，调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。以下为不通过的原因\n"
+                                        cali_informaition += format_validation_results(validation_results)
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":cali_informaition})
+                                        logger.info(cali_informaition)
+                                        messages = read_json(context_path)
+                                        response = await self._call_openai_api(messages)
+                                        save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content":response})
+                                        yield json.dumps({
+                                                "code": 200,
+                                                "msg": "ok",
+                                                "data":{
+                                                    "reasoning":{
+                                                        "role":"1",
+                                                        "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
+                                                        "stage":"1"},
+                                                    "product": []
+                                                    }
+                                                })
+                                except Exception as e:
+                                    continue
                         #开始总结信息
                         yield json.dumps({
                                 "code": 200,
@@ -858,13 +1011,29 @@ class OpenAIAgent_HQ:
                         4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！方案级别高于订单，方案中可以包含多个订单。
                         5.在回答结尾处提出三到四个客户可能进一步想关心的问题。
 
+                        最高优先级的注意事项：
+                        你不具备自己给出方案的能力，只能严格按照历史给出的合规方案进行总结，若历史并未给出明确的方案，则你不能给出任何方案！
+                        所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
+                        如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
+
                         方案参考要求：
                         历史对话中会有一个通过可发货性检验的方案（同时满足各供应商的最低发货货值的要求以及商品的起订量的要求），针对那个方案进行总结。如果没有通过可发货性检验的方案或者历史信息中明确指出因为各方面原因无法给出下单的方案，则对客户如实进行反馈。
                         如果历史对话中表示，虽然用户预算不满足发货需求，但是可以通过增大预算达到发货条件，并给出了可以通过可发货性检验的示例的方案，则你需要对那个示例的的方案进行总结！
-                        
-                        最高优先级的注意事项：
-                        所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
-                        如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
+                        如果历史对话并没有明确给出方案，而是给一些模棱两可的提示，比如“我认为可以考虑购买xxx”，而不能提及详细的购买数量和订单的设计，则视作无法提供方案！
+                        比如，以下回复可视作无法提供方案：
+                        很抱歉，您的预算为200元，低于所有牛奶供货商的最小发货货值（最低217元起），因此无法提供可直接下单的牛奶采购方案。目前所有纯牛奶及高端纯牛奶类别的供货商所要求的最低下单金额分别为：
+
+                        - 供货商201：纯牛奶/高端纯牛奶，最小发货货值228元
+                        - 供货商202：纯牛奶/高端纯牛奶，最小发货货值217元
+                        - 供货商203：纯牛奶/高端纯牛奶，最小发货货值294元
+
+                        若您愿意将预算提升至217元及以上，可给出推荐组合，例如：
+
+                        【方案建议：供货商202（217元起）】
+                        - 商品名称：三元纯牛奶 | 商品id：22 | 供货商id：202，250ml×24盒（全脂），单价：35元，起送件数：6
+                        - 商品名称：伊利纯牛奶 | 商品id：120 | 供货商id：202，250ml×24盒（全脂），单价：48元，起送件数：6
+                        - 商品名称：光明纯牛奶 | 商品id：174 | 供货商id：202，250ml×24盒（全脂），单价：38元，起送件数：6
+                        可灵活组合6-7件，订单总金额达到217元，根据个人偏好选择品牌，均能满足供货商起送金额和商品最低起订量。
                         '''
                         save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": f"{system_prompt_summary}"})
