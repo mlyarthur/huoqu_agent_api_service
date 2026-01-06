@@ -413,7 +413,7 @@ class OpenAIAgent_HQ:
                                 })
 
                         pass_cali = False
-                        max_try = 3
+                        max_try = 5
                         n_try = 0
                         while not pass_cali:
                             n_try += 1
@@ -525,7 +525,7 @@ class OpenAIAgent_HQ:
                                     }
                                 })
                         logger.info("方案整理成功，正在提取商品信息，请稍等...")
-                        max_try = 3
+                        max_try = 5
                         n_try = 0
                         product_dict = []
                         while n_try < max_try:
@@ -638,7 +638,7 @@ class OpenAIAgent_HQ:
                                     }
                                 })
                         pass_cali = False
-                        max_try = 3
+                        max_try = 5
                         n_try = 0
                         while not pass_cali:
                             n_try += 1
