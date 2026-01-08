@@ -340,6 +340,13 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
         model="gpt-4.1",
         function_map=function_map
     )
+
+    # agent_hq = OpenAIAgent_HQ(
+    #     base_url="https://ark.cn-beijing.volces.com/api/v3",#https://api.lkeap.cloud.tencent.com/v1",
+    #     api_key="ac800847-3f4a-4d8d-9481-15bab06d47ea",
+    #     model="doubao-seed-1-6",
+    #     function_map=function_map
+    # )
     
     # 添加工具[1](@ref)
     agent_hq.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
@@ -370,8 +377,8 @@ async def main():
     response_list = []
     role_list = []
     async for result in huoqu_generate_products_agent(
-        salesman_id="1234609",
-        keyword="面向工人"
+        salesman_id="1234622",
+        keyword="能不能再便宜点"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")
