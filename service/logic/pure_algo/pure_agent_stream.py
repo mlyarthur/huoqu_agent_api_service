@@ -395,11 +395,11 @@ class OpenAIAgent_HQ:
                                     "reasoning":{
                                         "role":"1",
                                         "result": clean_agent_response_precise(response),
-                                        "stage":"1"},
+                                        "stage":"3"},
                                     "product": []
                                     }
                                 })
-                print(clean_agent_response_precise(response))
+                logger.info(clean_agent_response_precise(response))
             
             if not if_end:
                 if "<time to end>" in response:
