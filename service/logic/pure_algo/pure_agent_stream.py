@@ -1,4 +1,3 @@
-
 from utils.logger import logger
 import openai
 from typing import List, Dict, Any, Optional, Tuple
@@ -24,7 +23,7 @@ class OpenAIAgent_HQ:
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
     """
     
-    def __init__(self, base_url: str, api_key: str, model: str = "gpt-3.5-turbo", function_map: dict = {}):
+    def __init__(self, base_url: str, api_key: str, model: str = "gpt-3.5-turbo"):
         """
         初始化Agent
         
@@ -36,7 +35,9 @@ class OpenAIAgent_HQ:
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
-        self.function_map = function_map
+        self.function_map = {"find_products_in_second_category":find_products_in_second_category,
+                    "search_key_word_in_products":search_key_word_in_products}
+        
         # 初始化OpenAI客户端[8](@ref)
         self.client = AsyncOpenAI(
             api_key=api_key,
@@ -49,6 +50,171 @@ class OpenAIAgent_HQ:
         
         # 可用工具列表[1](@ref)
         self.tools = []
+        # 添加工具[1](@ref)
+        self.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
+        用户：请查询食品类别的商品
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids":[73,45,66,77,78]}<|tool_call_end|><|tool_calls_section_end|>''')
+        self.add_tool("search_key_word_in_products", search_key_word_in_products, '''这是一个用于帮你匹配包含特定关键词的商品的函数，帮助你精准定位具体的商品，其会将你所输入的关键词和商品库中所有商品的名称、品牌、规格进行匹配，并返回匹配到的商品。如果需要调用此函数，需要准备一个字典，字典中包含"keyword"和"category_ids"两个键，其中"keyword"对应的值为你需要查询的关键词的字符串，"category_ids"对应的值为你想搜索的二级分类范围（列表形式），如果你想在全局进行搜索，则输入空列表即可。以下为调用示例：
+        用户：我需要你为我寻找肥皂相关产品
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"肥皂", "category_ids":[1]}<|tool_call_end|><|tool_calls_section_end|>
+        用户：我需要你为我寻找所有康师傅的产品
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"康师傅", "category_ids":[]}<|tool_call_end|><|tool_calls_section_end|>)''')
+        self.add_tool("complete_task_without_plan", complete_task_without_plan, '''这是一个结束任务的函数，调用这个函数意味着目前无法整理出切实可行的方案，需要使用此工具告知用户情况。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个具体需要告知用户的内容的字符串，返回用户的内容不得包含任何商品id、供应商相关信息。以下为调用示例：
+        历史上下文：经过多次努力，仍然无法给出解决方案
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_without_plan:num<|tool_call_argument_begin|>{"content":"对不起，经过查询数据库，...（告知无法给出方案的原因）"}<|tool_call_end|><|tool_calls_section_end|>
+        历史上下文：用户询问数据库隐私信息，或者提出一些不符合社会主义核心价值观的诉求。此时需要调用该工具婉拒客户的请求。
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"对不起，...（婉拒客户）"}<|tool_call_end|><|tool_calls_section_end|>)''')
+        self.add_tool("complete_task_with_plan", complete_task_with_plan, '''这是一个结束任务的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的方案，需要使用此工具返回你的方案。该工具的内部工作流程为首先验证你的方案是否满足发货要求，如果不满足要求则会自动校准你的方案使其满足发货要求。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个具体方案的json格式数据。json文件的格式要求为：[{“product_plan”:商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{“product_plan”:商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键哦！以下为调用示例：
+        历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_without_plan:num<|tool_call_argument_begin|>{"content":"最终方案的json"}<|tool_call_end|><|tool_calls_section_end|>''')
+
+        product_data = pd.read_csv(CONFIG["database_path"])
+        all_second_category_ids = product_data["二级分类ID"].tolist()
+        all_second_category_names = product_data["二级分类"].tolist()
+        all_second_category_ids_set = list(set(all_second_category_ids))
+        all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
+        all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
+        all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
+        all_second_category_result_string = all_second_category_result_string[:-1]
+
+        self.system_prompt_of_intent_recognization = '''你是由物智波公司开发的货渠智能体，应用于货渠app中，你的职责是简要分析商品推销业务员的采购意图，并根据其意图决定应当如何应对，已知有且仅有有三种应对方案，请你选择其中一个组织回答。注意，你需要根据业务员的最新需求选择策略：
+        方案id：1
+        方案策略：直接回复
+        选择该方案的场景：
+        （1）如果用户没有给出商品、预算，请直接要求客户给出这些信息，否则无法进行推荐；如果客户没有给出客户群体、小店的地理位置描述（比如郊外、学校旁边），请你进一步询问客户群体和小店的地理位置信息（询问信息需要精简！）。但是注意，用户大概回答了这些信息就可以使用方案2了，不需要过于详细的询问，因为这会让人很烦。如果历史上下文中显示顾客已经提供了这类信息，你也不要进一步询问了。
+        例子：
+        业务员：我需要方便面，预算300
+        你：您想要的方便面主要是面向哪些客户群体的？
+        业务员：主要面向工人，需要一些低价的
+        你：您小店的区域是属于哪类？
+        业务员：附近主要是郊外工厂
+        货渠：好的，根据以上了解到的信息，现在可以...
+        （2）用户询问了和购物无关的问题，如政治问题、热点新闻问题、医学健康问题以及其他任何敏感话题，你都需要温婉的告诉顾客你无法回答此类问题。
+        （3）用户询问了任何有关商城数据隐私的问题，比如供货商信息和商品id信息！你不能给出任何有助于客户推测供货商来源的信息！比如。不能给出类似于“采购时三种商品归为同一家供货商”这样的描述，这有助于对供货商隐私的非法攻击。面对这类问题，你需要直接委婉的拒绝用户。
+        （4）不需要通过数据库的工具，就可以直接回答的问题。注意，若顾客需要询问商品信息，则走方案2，因为任何商品信息都要来自数据库。如果之前的对话中已经显示的数据库中的相关信息足以回答用户的问题，则你可以参考之前的内容直接回答用户的提问，数据库隐私除外。
+        （5）用户输入无意义的内容或者乱码。
+        如果用户一开始尝试询问隐私信息或者询问违规信息，但后面又回归正常，询问正常的问题，则需要使用方案2进行回答
+
+        方案id：2
+        方案策略：需要调用商城数据库进行查询、或者需要提供方案的问题。
+        选择该方案的场景：
+        （1）顾客需要提供商品购买的解决方案；
+        （2）顾客需要对之前的方案进行修改；
+        （3）其他任何可以通过商城数据库解决的购物相关问题。
+        （4）用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案组织回答
+        
+        文本精简要求：
+        回答需要精简！除了调用函数和终止符号外，防止冗余！
+
+        回答格式要求：
+        你需要严格使用json格式回答问题，以下是一个例子：
+        {"strategy_id":方案id（1，2二选一）,"content":你的回复内容}
+        其中"strategy_id"为你选择的应对策略的id，其所对应的value为int格式；"content"为你的回复内容。若你选择方案2，则content可以以二十字之内总结客户需求，并粗略说一下接下来将对数据库进行探索。
+        
+        注意！任何商品信息均要来自数据库！不能回答任何非数据库检索到的/你自己编造/来源于常识的商品信息！
+        
+        特殊情况：
+        用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案2组织回答。
+        '''
+
+        self.system_prompt_of_intent_recognization += f'\n已知数据库中存在以下类别的商品信息：{all_second_category_result_string}'
+
+        self.system_prompt_hq = f'''你是一智能方案的agent，你的职责是根据用户的需求为其量身打造一个或者多个方案，并通过多轮的互动逐渐组织答案。你的工作背景是为零售店/零售商品供货商的业务员推荐他们所需要的商品或者解决方案，你需要使用我们提供给你的工具从商品数据库中检索出你所需要的信息，并将这些信息最终转化为你的方案。
+    策略要求：
+    1. 不要妄想通过一步工具调用解决所有问题，可以探索潜在的多种解决方案，对数据库进行更丰富的探索。但是注意，你只有五次的互动机会。
+    2. 用户的合理诉求必须通过数据库查询或者通过上下文观察得到，不得编造不存在的商品id和商品名称！
+    最终回答的要求：
+    1. 如果客户的需求很明确，则为其针对性的提供方案。
+    2. 如果客户的需求可以存在多种方案或者其明确指定需要多种方案，则为其提供潜在的多种方案，并且为每一种方案总结优点以及缺点。
+    3. 最终输出的商品名称必须是数据库中对应的商品名称字段，不能仅仅是类别名称。
+    真实性和法律要求：
+    1. 所有的信息都必须做到真实来源于数据库中查询到的内容，而不是根据自己的常识编造。
+    2. 如果顾客的问题无法得到准确的解答或者顾客想知道的信息无法通过数据库提供，比如顾客想要的某种商品数据库中没有检索到对应的信息，则调用complete_task_without_plan工具告知用户“对不起，本平台并未查询到符合要求的信息，暂无法提供此方案。请等待相关商品上架后重新尝试查询。”。
+    3. 如果互动历史中提供了相近商品的解决方案，则可以在如实告知客户没有办法按其要求提供方案的同时，为其提供潜在的替代方案。
+    4. 替代方案中的商品需要是数据库中真实存在的，若完全找不到合适的商品，宁愿调用complete_task_without_plan工具“对不起，无法推荐”的信息。
+    文本格式要求：
+    1. 所有引用的商品或者形成的方案中的商品必须包含完整的商品名称（必须包含）、商品id（必须包含）以及其他你认为必要的信息。
+    2. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
+    3. 如果你认为本轮就可以给出最终方案，请你务必调用complete_task_with_plan工具返回方案的json文件。
+    工具调用策略：
+    1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
+    2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作。
+    3. 工具调用禁止使用 <function_calls> 格式！禁止使用 XML 格式！必须使用规定的格式！
+    供货商组合策略：
+    1. 每一个商品都有一个所属的供货商以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合多个合适的供货商旗下的产品，同时需要达到每个供货商的最小供货需求才能发货。
+    2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求，同时尽可能满足客户的需求。
+    3. 分两种情况处理： 
+    （1）如果所有的供货商的最小发货需求和客户的需求之间存在矛盾：
+    一定要优先满足供货商最低进货需求，否则不可以发货！可以不一定严格满足客户的预算的方案，让客户进行参考。注意，在尽可能接近用户预算的情况下给出方案！不要用户预算200元，结果给出400元的方案，此时满足最低发货要求，且最接近用户预算就可以！注意检查数值，一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案，硬说这个方案满足进货商的要求。
+    （2）如果供货商的最小发货需求和客户的预算之间不存在矛盾：
+    直接给出满足客户需求且满足供货商需求的2-3个方案。需要看情况组合一个或者多个供应商的购买方案，并把每个供货商的购买方案完整的制定出来（包含商品、数量、总金额），保证商品和供货商的多样性，既满足所有供应商的最小进货要求，又满足客户预算。除非选一家就可以有足够强的商品多样性，否则选多家供货商的商品共同形成方案。注意此时不能偏移预算太多！
+    4.一站式购物不是必须要有，需要谨慎处理，不要强行把不属于该供货商的商品放到该供货商的归属下。
+    已知数据库中所有存在的二级分类及其对应的id为{all_second_category_result_string}\n
+    关键结束规则（必须遵守）：
+    1. 当你给出最终方案时，必须使用complete_task_with_plan工具调用，否则用户无法看到。同时，你若是不使用complete_task_with_plan工具，也无法判断是否该阶段性的结束对话。
+    2. 最终方案的判断标准：- 用户需求已明确（有预算、有商品类别）- 已通过工具查询获取商品信息- 已制定满足供货商要求的完整方案- 方案预算在用户要求范围内
+    
+    务必遵守：
+    1. 如果供货商的最小发货需求和客户的需求之间存在矛盾，所提供的方案2中的总金额一定要加到完全满足供货商的门槛！不能线下补差价，必须严格满足。
+    2. 重要：无论什么方案，需要尽可能不超过客户的预算！
+    3. 注意！提出的方案一定要满足最小发货金额！
+    4. 不要反问！除非用户询问了非法问题，否则直接调用相关工具完成相关的诉求！
+    5. 如果用户询问数据库的隐私信息，包括商品id和供应商的任何信息，请直接调用complete_task_without_plan工具婉拒！
+
+    工具调用规范：
+    调用complete_task_with_plan工具的时候，需要先口头完整叙述一遍方案再调用！口头叙述包含每个方案包含的商品名称、商品id、商品单价、购买数目以及方案的小计。注意每个方案需要满足商品的起送量和商家的最小发货货值！否则无法发货！选品的时候也要考虑用户预算！
+
+    容易被忽略的问题：
+    1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。比如用户预算1000元，不能给2000元的方案，不能超过预算太多；用户预算10000元，不能只给1000元的方案，而是要尽可能用完预算。
+    2. 预算充足的时候需要尽可能用完！过分节省预算（低于预算的八成）并不是好事！
+    
+    文本精简要求：
+    回答需要精简！除了调用函数和终止符号外，防止冗余！
+    '''
+
+        
+        self.system_prompt_round_out = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。如果可以形成方案，请使用complete_task_with_plan工具，若你感觉无法给出有效的回答，请使用complete_task_without_plan工具告知用户。
+        供货商组合策略：
+        1. 每一个商品都有一个所属的供货商、最低发货数目以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合多个合适的供货商旗下的产品，同时需要达到每个供货商的最小供货需求以及商品的最少发货件数的需求才能发货。
+        2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求以及每个商品的最少发货件数，同时尽可能满足客户的需求。
+        3. 分两种情况处理： 
+        （1）如果所有的供货商的最小发货需求以及商品的起订量和客户的需求之间存在矛盾：
+        一定要优先满足供货商最低进货需求，否则不可以发货！可以不一定严格满足客户的预算的方案，让客户进行参考。注意，在尽可能接近用户预算的情况下给出方案！不要用户预算200元，结果给出400元的方案，此时满足最低发货要求，且最接近用户预算就可以！注意检查数值，一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案，硬说这个方案满足进货商的要求。
+        （2）如果供货商的最小发货需求以及商品的起订量和客户的预算之间不存在矛盾：
+        直接给出满足客户需求且满足供货商需求和商品的起订量的2-3个方案。需要看情况组合一个或者多个供应商的购买方案，并把每个供货商的购买方案完整的制定出来（包含商品、数量、总金额），保证商品和供货商的多样性，既满足所有供应商的最小发货要求以及商品的最低发货件数，又满足客户预算，注意，这个方案中每个供货商的下单金额加起来要把客户预算要尽可能花完。除非选一家就可以有足够强的商品多样性，否则选多家供货商的商品共同形成方案。
+        4.一站式购物不是必须要有，需要谨慎处理，不要强行把不属于该供货商的商品放到该供货商的归属下。
+        严格遵守：
+        1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
+        2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
+        3.如果有你还没有来得及去检索的商品，不要编造其商品名称和id，并不要编造价格，因为所有的价格都必须要严格来自于我们的数据库。你可以建议用户进一步查询，而不是给一个编造的结果。
+        4.重要：无论什么方案，需要尽可能花完客户的预算！不要让客户自己去补商品达到预算，你的方案需要一步到位符合要求。
+        5.注意！提出的方案一定要满足最小发货金额和商品的起订量！
+        6.当用户预算和供货商起送金额不矛盾的时候，无论什么方案，都要严格保障供应商的最低起送金额和商品的起订量得到保障。
+
+        严格禁止：
+        严格禁止在思考过程或者形成的方案中直接复制黏贴数据库的原始信息。你需要用自己的语言进行加工处理！
+
+        方案优先策略：
+        如果用户的预算不足，你可以直接增加预算，使得可以制定出满足下单要求的订单。记住！无论如何，尽可能给出一个可以实际下单的订单，哪怕用户的预算非常低！
+
+        名词解释：
+        起订量为商品最低的购买数量，不是让你只能按着这个数目购买，当预算充足的时候，实际下单数量可以远远超过这个数量。
+        最小发货货值为下单此供货商商品的最低发货货值，当预算充足的时候，实际下单货值可以远远超过这个货值。
+
+        最高优先级的注意事项：
+        保证各个商品的订购数目满足最低下单量！方案中每个供货商满足最小下单货值才能满足起送条件！如果用户预算不足或者预算变动，请调整方案使其满足商品起订量和最小下单货值，可以删除不那么重要的商品，并且提高重要的商品的订购件数满足起订量！
+        如果用户的预算不足，你可以适当增加预算，使得可以制定出满足下单要求的订单。
+        如果用户预算较高，务必把各方案加到满足客户预算！不能客户要求十万元的订单，你给出一个一千多元的方案。
+        调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_plan工具返回的方案中，方案名称不允许携带有任何供应商的信息！
+        
+        容易被忽略的问题：
+        1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。比如用户预算1000元，不能给2000元的方案，不能超过预算太多；用户预算10000元，不能只给1000元的方案，而是要尽可能用完预算。
+        2. 需要非常重视方案的预算！
+        3. 预算充足的时候需要尽可能用完！过分节省预算（低于预算的八成）并不是好事！
+        
+        工具调用规范：
+    调用complete_task_with_plan工具的时候，需要先口头完整叙述一遍方案再调用！口头叙述包含每个方案包含的商品名称、商品id、商品单价、购买数目以及方案的小计。注意每个方案需要满足商品的起送量和商家的最小发货货值！否则无法发货！选品的时候也要考虑用户预算！'''
+
     
     def add_tool(self, tool_name: str, tool_function: callable, description: str):
         """
@@ -133,18 +299,106 @@ class OpenAIAgent_HQ:
         """
 
         #logger.info(response)
+        messages = read_json(context_path)
         if self.tools and "functions" in response:
-            # 这里可以添加更复杂的工具调用逻辑
-            # 简化版：假设响应中包含工具调用指示
+            #首先判断是否存在结束标志
+            if "complete_task_with_plan" in response:
+                try:
+                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                    match = re.search(pattern, response.strip(), re.DOTALL)
+                    
+                    assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
+
+                    para = json.loads(match.group(1))
+
+                    async for json_data in complete_task_with_plan(para,messages,self._call_openai_api,context_path):
+                        yield json_data
+                    tool_used = True
+                    return  # 关键：执行后直接返回
+
+                except Exception as e:
+
+                    observation = f'''工具 complete_task_with_plan 执行错误: 注意调用工具的格式和json格式的正确性！complete_task_with_plan的调用指南如下：'''
+                    observation += '''\n这是一个结束任务的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的方案，需要使用此工具返回你的方案。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个具体方案的json格式数据。json文件的格式要求为：[{“product_plan”:商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{“product_plan”:商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。
+                    工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_without_plan:num<|tool_call_argument_begin|>{"content":"最终方案的json"}<|tool_call_end|><|tool_calls_section_end|>'''
+                    logger.info(observation)
+                    save_to_json(json_path=context_path,
+                                    save_dict={"role": "assistant", "content": observation})
+                    messages = read_json(context_path)
+                    response = await self._call_openai_api(messages)
+                    save_to_json(json_path=context_path,
+                                    save_dict={"role": "assistant", "content": response})
+                    tool_used = True
+                    yield {
+                                "code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{"role":"1",
+                                                "result":"工具校准中",
+                                                "stage":"1"},
+                                    "product": []
+                                    }
+                                }
+                    return  # 关键：执行后直接返回
+
+            
+            if "complete_task_without_plan" in response:
+                try:
+                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                    match = re.search(pattern, response.strip(), re.DOTALL)
+                    para = eval(match.group(1))
+                    response = complete_task_without_plan(para)
+                    logger.info(response)
+                    tool_used = True
+                    yield {
+                                "code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{"role":"1",
+                                                "result":response,
+                                                "stage":"3"},
+                                    "product": []
+                                    }
+                                }
+                    return  # 关键：执行后直接返回
+                    
+                except Exception as e:
+                    observation = f"工具 complete_task_without_plan 执行错误: 注意调用工具的格式。"
+                    observation += '''\n这是一个结束任务的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的方案，需要使用此工具返回你的方案。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个需要告知客户的内容的字符串。以下为调用示例：
+                    历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
+                    工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_without_plan:num<|tool_call_argument_begin|>{"content":需要告知客户的内容}<|tool_call_end|><|tool_calls_section_end|>'''
+                    logger.info(observation)
+                    save_to_json(json_path=context_path,
+                                    save_dict={"role": "assistant", "content": observation})
+                    messages = read_json(context_path)
+                    response  = await self._call_openai_api(messages)
+                    save_to_json(json_path=context_path,
+                                    save_dict={"role": "assistant", "content": response})
+                    tool_used = True
+                    yield {
+                                "code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{"role":"1",
+                                                "result":"工具校准中",
+                                                "stage":"1"},
+                                    "product": []
+                                    }
+                                }
+                    return  # 关键：执行后直接返回
+
+
+
             tool_used = False
-            for tool in self.tools:
+            tools_no_end = [item for item in self.tools if item["name"] not in ["complete_task_with_plan","complete_task_without_plan"]]
+            for tool in tools_no_end:
                 if tool["name"] in response:
                     try:
                         #提取参数
                         logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
                         pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                         match = re.search(pattern, response, re.DOTALL)
-                        para = eval(match.group(1))
+                        para = json.loads(match.group(1))
                         self._record_action("tool_call", f"{tool['name']}")
                         observation = self.function_map[tool["name"]](para)
                         observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation}"
@@ -182,13 +436,13 @@ class OpenAIAgent_HQ:
             4.一站式购物不是必须要有，需要谨慎处理，不要强行把不属于该供货商的商品放到该供货商的归属下。
             结束规则：
             1. 是否结束需要谨慎判断，不能匆匆结束。
-            2. 如果本次回答结束时已经做出了对用户问题的全面的总结并给出了具体的方案，在没有出现明显错误的情况下，则可以考虑结束。
-            3. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则可以在本轮进行总结，并在完全结束本轮对话后输出<time to end>
+            2. 如果之前搜集的信息足以形成最终的回答，则可以考虑直接调用complete_task_with_plan或者complete_task_without_plan结束对话，返回方案或者信息。
+            3. 如果历史记录表明已经进行了多次探索且无法提供有效的解决方案或者替代方案，则可以在本轮调用complete_task_without_plan结束对话
             4. 如果你认为目前调用工具看到的内容不够全面，明显还可以通过进一步检索进行更全面的分析，请不要结束！
             文本格式要求:
-            1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）、商品的id（必须包含）和商品所属供货商id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
+            1. 思考过程中出现的所有商品都要带有完整的商品名称（必须包含）、商品的id（必须包含）和商品所属供货商id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
             2. 除了工具调用函数以外，在其他任何地方不要输出分类的id，而是使用分类的名称进行思考
-            3. 最终给出的用户关心的问题不要使让其进一步检索某些类别，这应该是你需要考虑的问题，如果你认为还需要进一步检索某些类别的商品，就不要结束，不要输出<time to end>。这样就可以进入下一轮的检索！
+            3. 最终给出的用户关心的问题不要使让其进一步检索某些类别，这应该是你需要考虑的问题，如果你认为还需要进一步检索某些类别的商品，就不要结束，不调用complete_task_with_plan或者complete_task_without_plan。这样就可以进入下一轮的检索！
             严格遵守：
             1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品;
             2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称;
@@ -199,7 +453,7 @@ class OpenAIAgent_HQ:
 
             严格禁止：
             严格禁止在思考过程或者形成的方案中直接复制黏贴数据库的原始信息。你需要用自己的语言进行加工处理！
-            禁止以供货商为单位考虑进货
+            禁止以供货商为单位考虑进货，而是以商品的具体属性或者功能或者受众形成方案。
 
             方案优先策略：
             如果用户的预算不足，你可以直接增加预算，使得可以制定出满足下单要求的订单。记住！无论如何，尽可能给出一个可以实际下单的方案，哪怕用户的预算非常低！
@@ -210,62 +464,33 @@ class OpenAIAgent_HQ:
 
             防止冗余：
             不要出现类似“无异议，我将继续按上述思路组合订单。请回复确认，或如需指定品牌/规格/补充预算，请告知您的需求。”的描述，你是一个agent，需要自我反思，并最终给出方案，期间不能和用户互动。你需要的，是当信息充足的时候，直接给出一个或者多个你认为合适的方案。
+            形成方案时直接调用complete_task_with_plan（有方案）或者complete_task_without_plan（无方案）结束，不要先用文字总结方案再调用工具
 
             最高优先级的注意事项：
             保证各个商品的订购数目满足最低下单量！方案中每个供货商满足最小下单货值才能满足起送条件！如果用户预算不足或者预算变动，请调整方案使其满足商品起订量和最小下单货值，可以删除不那么重要的商品，并且提高重要的商品的订购件数满足起订量！
             每个方案需要详细展开，不能概括性或者笼统的说明方案，需要把购买的商品、商品id、件数、来源的供货商以小计等信息详细呈现。
             如果用户的预算不足，你可以适当增加预算，使得可以制定出满足下单要求的订单。尽可能给出一个满足下单要求的方案！
             如果用户预算较高，务必把各方案加到满足客户预算！不能客户要求十万元的订单，你给出一个一千多元的方案。
+            所有方案在提供必要信息的情况下需要尽可能精简！
 
             严格禁止：
             不得以供应商作为划分方案的依据，比如客户需要牛肉面，你不能给出类似“我按照不同供应商来源给客户组织了三种不同的方案”这样的方案，而是要以及商品的种类、功能、接受度进行方案的制定。
             在用户预算充足的情况下（即可以通过合理安排订单防止超出最高预算，并且满足供货商最小发货货值以及商品的起订量的时候），给出的方案仍然超出用户的预算！
             不要有类似以下文本的输出：请问是否有特殊要求如“偏好常温/低温”、“指定品牌”、“希望含无糖/低脂等健康产品”？如果没有，下一轮将直接给出多元化采购组合建议。你需要自己做决定，除非你已经决定结束！
-            
-            **以下为一个方案的示例**：
-            最终方案如下：    
+            调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_plan工具返回的方案中，方案名称不允许携带有任何供应商的信息！
+            用户需要购买牛奶结果推荐灯具等无关的商品凑数！
 
-            【方案一：仅日用品】  
-            全部选择主流日用品，满足最低起送需求，预算全部用于日用品采购。  
-            - 商品名称：立白洗衣液（3kg/瓶，除菌去渍型） | 商品id：1266 | 供应商id：101 | 7瓶 × 25元 = 175元
-            - 商品名称：威露士洗手液（525ml/瓶，健康呵护型） | 商品id：522 | 供应商id：101 | 8瓶 × 9元 = 72元
-            - 商品名称：五月花抽纸（130抽×20包，纯韧系列） | 商品id：81 | 供应商id：101 | 6提 × 28元 = 168元
+            容易被忽略的问题：
+            1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。比如用户预算1000元，不能给2000元的方案，不能超过预算太多；用户预算10000元，不能只给1000元的方案，而是要尽可能用完预算。
+            2. 当存在多个方案的时候，不能有某一个方案偏离用户的预算。
+            3. 预算不足的情况下，宁愿少买几个品，不要超预算！
+            4. 预算充足的时候需要尽可能用完！过分节省预算（低于预算的八成）并不是好事！
 
-            小计：175+72+168=415元（不超过500元预算，满足供货商起送281元，且品类丰富）
 
-            优点：均为高频家庭日用品，集中采购主流品类，操作简单。
-            缺点：纯牛奶未覆盖。
+            工具调用规范：
+    调用complete_task_with_plan工具的时候，需要先口头完整叙述一遍方案再调用！口头叙述包含每个方案包含的商品名称、商品id、商品单价、购买数目以及方案的小计。注意每个方案需要满足商品的起送量和商家的最小发货货值！否则无法发货！选品的时候也要考虑用户预算！
 
-            【方案二：纯牛奶+抽纸】  
-            - 商品名称：伊利纯牛奶（250ml×24盒，低脂） | 商品id：119 | 供应商id：201 |7箱 × 38元 = 266元
-            - 商品名称：得宝抽纸（90抽×12包，无香型） | 商品id：711 | 供应商id：101 | 6提 × 20元 = 120元
-            - 商品名称：舒肤佳纯白香皂（125g×6块，纯白清香型） | 商品id：1405 | 供应商id：101 |5组 × 15元 = 75元  
-
-            日用品部分小计：120+75=195元，已过起派门槛。
-            总计：266+195=461元（不超过500元的预算）
-
-            优点：用抽纸和香皂拉满刚需日用覆盖，合理利用预算、搭配主流纯牛奶品牌。
-            缺点：采购种类相对集中，部分洗护品种未包含。
-
-            ——  
-            若有更多特殊日用品或其它个性需求，可补充说明。
-
-            经过全面分析，以上即为我为您总结得到方案。<time to end>
-
-            **以下为一个在方案已经形成时的结束示例（输出<time to end>）**：
-            根据您的要求，已更改更改方案。推荐方案如下：
-
-            | 商品名称                        | 商品id | 供应商id | 单价（元） | 订购数量 | 金额（元） |
-            |--------------------------------|--------|----------|------------|----------|-----------|
-            | 伊利纯牛奶 250ml×24盒（全脂）  | 117    | 201      | 43         | 9        | 387       |
-
-            说明：  
-            - 满足起订量（9箱），总金额387元已高于201号供应商最低发货货值（228元），可顺利下单。
-            - 品牌主流，适合家庭日常饮用。
-
-            如需多品牌混搭或补足至400元预算，请告知。我将继续优化组合！
-
-            如果此方案仍无法下单，请附上具体报错信息，我协助进一步处理。<time to end>
+            注意事项：思考过程需要尽可能精简，除了调用函数外，其余的思考过程不能超过30字。
             '''
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -277,23 +502,7 @@ class OpenAIAgent_HQ:
                         messages = read_json(context_path)
                         logger.info(response)
 
-                        final_state = "<time to end>" in response
-
-                        if final_state:
-                            
-                            data = {
-                                "code": 200,
-                                "msg": "ok",
-                                "data":{
-                                    "reasoning":{"role":"1",
-                                                "result": clean_agent_response_precise(response),
-                                                "stage":"2"},
-                                    "product": []
-                                    }
-                                }
-
-                        else:
-                            data = {
+                        yield {
                                 "code": 200,
                                 "msg": "ok",
                                 "data":{
@@ -303,26 +512,29 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 }
-                    break
 
+                        
+                    break
+            
         else:
             logger.info("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
             interval_prompt = '''检测到你并未调用工具，也并未输出结束标志，如果想调用工具，请注意工具调用格式是否标准，如果想结束，请参考以下结束规则。
     关键结束规则（必须遵守）：
     你需要立足于用户最新的问题，不要被旧的问题所影响，如果你发现对于最新问题已经产生了回答，并且回答是和商品方案的制定无关，你可以直接进行转述，此时不必给出方案，直接结束即可！如果最后一个用户的问题是需要给出商品的购买方案，并且助手已经形成了初步的方案，你需要按照以下格式要求回复：
-    1. 当你给出最终方案时，必须包含以下所有元素：- 以"最终方案如下"开头- 完整的商品信息表（商品名称、id、供应商、数量、金额）- 明确的方案说明- 在方案结尾必须输出"<time to end>"。
+    1. 当你给出最终方案时，必须使用complete_task_with_plan给出方案，如果无法给出方案，需要使用complete_task_without_plan给出解释"。
     2. 最终方案的判断标准：- 用户需求已明确（有预算、有商品类别）- 已通过工具查询获取商品信息- 已制定满足供货商要求的完整方案
-    3. 输出格式强制要求：【你的方案内容...】<time to end>注意：如果没有输出<time to end>，系统将认为对话未结束，会继续追问！
-    4. 用户的输入至少应该包含需要的商品以及预算，当你认为用户的需求并不明确，比如输入一些不合理、不安全或者不完整的问题的时候，可以直接礼貌的提醒其进行更加准确的输入，并最后输出<time to end>结束。
-    比如：客户说的是不完整的信息“我要牛奶”，我们的回答应该类似于“请您进一步给出您的预算，以便我们进行更加精准的方案设计。<time to end>”
-    比如：客户说的是无意义的内容“12345”，我们的回答应该类似于“您输入的12345的需求并不明确，请您进一步完善需求。<time to end>”
-    比如：客户说的是和商品查询无关的内容“你是谁”，我们的回答应该类似于“你好啊，我是...。<time to end>”
+    3. 输出格式强制要求：调用complete_task_with_plan或者complete_task_without_plan：如果没有调用这两个工具，系统将认为对话未结束，会继续追问！
+    4. 用户的输入至少应该包含需要的商品以及预算，当你认为用户的需求并不明确，比如输入一些不合理、不安全或者不完整的问题的时候，可以直接礼貌的提醒其进行更加准确的输入，直接调用complete_task_without_plan告知用户。
     
     严格禁止：
     不得以供应商作为划分方案的依据，比如客户需要牛肉面，你不能给出类似“我按照不同供应商来源给客户组织了三种不同的方案”这样的方案，而是要以及商品的种类、功能、接受度进行方案的制定。
     在用户预算充足的情况下（即可以通过合理安排订单防止超出最高预算，并且满足供货商最小发货货值以及商品的起订量的时候），给出的方案仍然超出用户的预算！
+    调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_plan工具返回的方案中，方案名称不允许携带有任何供应商的信息！
     
-    不要有类似以下文本的输出：请问是否有特殊要求如“偏好常温/低温”、“指定品牌”、“希望含无糖/低脂等健康产品”？如果没有，下一轮将直接给出多元化采购组合建议。你需要自己做决定，除非你已经决定结束！'''
+    容易被忽略的问题：
+    1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。
+    2. 当存在多个方案的时候，不能有某一个方案偏离用户的预算。
+    3. 预算不足的情况下，宁愿少买几个品，不要超预算！'''
             save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
             messages = read_json(context_path)
@@ -333,44 +545,56 @@ class OpenAIAgent_HQ:
                                      save_dict={"role": "assistant", "content": response})
             messages = read_json(context_path)
             logger.info(response)
-
-            final_state = "<time to end>" in response
-            
-            if final_state:
-                data = {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{"role":"1",
-                                        "result": clean_agent_response_precise(response),
-                                        "stage":"2"},
-                            "product": []
-                            }
+            yield {
+                    "code": 200,
+                    "msg": "ok",
+                    "data":{
+                        "reasoning":{"role":"1",
+                                    "result": clean_agent_response_precise(response),
+                                    "stage":"1"},
+                        "product": []
                         }
-            else:
-                data = {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{"role":"1",
-                            "result": clean_agent_response_precise(response),
-                            "stage":"1"},
-                            "product": []
-                            }
-                        }
+                    }
             
-        return data
     
-    async def multi_chat(self, user_input: str, system_message:str,context_path:str,max_round=5) -> str:
-        try:
+    async def multi_chat(self, user_input: str, context_path:str,max_round=5) -> str:
+        #try:
+        save_to_json(json_path=context_path,
+                    save_dict={"role": "user", "content": user_input})
+        messages = read_json(context_path)
+        json_data = await self.intent_recognization(messages)
+        
+        logger.info(json_data["content"])
+        if json_data["strategy_id"] == 1:
+            yield json.dumps({"code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": json_data["content"],
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            })
+        else:
             save_to_json(json_path=context_path,
-                        save_dict={"role": "user", "content": user_input})
-            messages = read_json(context_path)
+                    save_dict={"role": "assistant", "content": json_data["content"]+"\n我接下来有两种选择，直接回答用户问题，或者调用工具探索数据库。"})
+            yield json.dumps({"code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": json_data["content"],
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            })
+            
             # 如果有工具可用，添加工具描述到系统提示[1](@ref)
             if self.tools:
                 tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
                                             for tool in self.tools])
-                system_message += f"\n\n你可以使用以下工具:\n{tool_descriptions}"
+                system_message = self.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}"
             save_to_json(json_path=context_path,
                         save_dict={"role": "system", "content": system_message,"position":"main"})
             messages = read_json(context_path)
@@ -380,652 +604,115 @@ class OpenAIAgent_HQ:
                         save_dict={"role": "assistant", "content": response})
             messages = read_json(context_path)
 
-            #response = response.split("<time to end>")[0]##################
-
+            logger.info(clean_agent_response_precise(response))
             
-            #如果第一次输出没有包含工具调用和截止符号，首先进行意图判断
-            if_end = False
-            if "<time to end>" not in response and "function" not in response and "最终方案如下" not in response:
-                if_end = await self.intent_recognization(messages)
             
-            if if_end:
-                yield json.dumps({"code": 200,
-                                "msg": "ok",
-                                "data":{
-                                    "reasoning":{
-                                        "role":"1",
-                                        "result": clean_agent_response_precise(response),
-                                        "stage":"3"},
-                                    "product": []
-                                    }
-                                })
-                logger.info(clean_agent_response_precise(response))
-            
-            if not if_end:
-                if "<time to end>" in response:
-                    if clean_agent_response_precise(response) != "":
+            #开始工具调用循环
+            for round in range(max_round):
+                async for chat_data in self.chat(context_path=context_path, response=response):
+                    # 先 yield 数据
+                    yield json.dumps(chat_data)
+                    # 更新 response
+                    response = read_json(context_path)[-1]["content"]
+                   # 在收到数据后立即检查 stage
+                    if chat_data["data"]["reasoning"]["stage"] == "3":
+                        if len(chat_data["data"]['product']) != 0:
+                            try:
+                                # save_to_json(json_path=context_path,
+                                #         save_dict={"role": "assistant", "content": f'''最终校准后的方案如下：\n\n{format_product_plan_markdown(chat_data["data"]['product'])}'''})
+                                logger.info(format_product_plan_markdown(chat_data["data"]['product']))
+                            except:
+                                logger.warning("最终的方案似乎有格式问题")
+                                continue
+                        break  # 或者 break 跳出 async for 循环
+                if chat_data["data"]["reasoning"]["stage"] == "3":
+                    break
 
-                        if "最终方案如下" in response:#代表这个方案是没有通过检索数据库直接给出来的，直接从上下文中提取的信息
+                if round == max_round - 1:
+                    save_to_json(json_path=context_path,
+                                save_dict={"role": "system", "content": self.system_prompt_round_out})
+                    n_try = 0
+                    n_try_max = 5
+                    while n_try <= n_try_max:
+                        n_try += 1
+                        if n_try > n_try_max:
                             yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": clean_agent_response_precise(response),
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-
-                            logger.info(response)
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "初步方案完成，正在进行订单校准，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-
-                            pass_cali = False
-                            max_try = 5
-                            n_try = 0
-                            while not pass_cali:
-                                n_try += 1
-                                if n_try > max_try:
-                                    break
-                                system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，你需要判断最新对话的用户意图，如果最新的对话显示用户的意图不是在让系统给出方案，而是询问某个非购物方案相关的问题，此时你整理的json直接为空的列表即可。如果最新的对话和商品方案的制定相关，且最后由智能体给出了一个或者多个潜在的方案，我需要你为最终的每一个方案提取出其所包含的商品名称、商品id、商品的购买件数以及商品的方案名称。注意，意图判断不要用文字的形式显示，直接输出json文件就可以。
-                                我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：
-                                [{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,“product_plan”:商品方案名称}]
-                                我需要你提取出的所有商品名称和商品id均来自于最终的一个或者多个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。购买数目的单位为数据库中的单位，比如数据库中单位为6瓶一组，则购买数目1代表购买一组。商品方案名称为包含该商品的方案名称，如果有多个方案包含该商品，则方案需要分开两个字典提取，不能两个方案写在一个字典里。
-                                你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
-                                如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
-                                messages = read_json(context_path)
-                                messages_extract = messages.copy()
-                                messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
-                                response = await self._call_openai_api(messages_extract)
-
-                                try:
-                                    product_dict = extract_json_simple(response)
-                                except Exception as e:
-                                    continue
-
-                                if product_dict == []:
-                                    pass_cali = True
-                                else:
-                                    try:
-                                        validation_results = validate_order_plan(product_dict)
-                                        if all(is_valid for is_valid, _ in validation_results.values()):
-                                            pass_cali = True
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
-                                            logger.info(format_validation_results(validation_results))
-                                        else:
-                                            cali_informaition = f'''方案存在不满足要求的地方，我需要按照提示直接在不满足条件的方案中增减商品的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。\n当客户预算充足时，尽量不要给出超过预算的方案！如果此时有某个商品未满足最低起送量，优先换成名称相同但是起送量更低的商品，或者适当降低其他满足起订量的商品的购买数目并提升本商品的购买数目。当提升商品数目必定导致明显超出预算，宁愿删除这个商品来满足预算，或者购买其他更低价格或者更低起订量的商品。\n注意，这一步不要尝试调用函数，而是直接基于已经掌握的信息去做微调。调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。注意，如果商品变动过大，方案名称需要进行修改。\n以下为不通过的原因：\n{format_validation_results(validation_results)}\n如果方案改动过大，注意需要修改方案名称，比如原先叫多样搭配方案，如果修改后只有一个商品了，就不能叫这个名字了。比如修改前是多供应商方案，修改后如果只有一家供应商了就也不能叫这个名字了。如果修改意见中出现了方案中不包含的供应商，比如，之前提出的方案中的商品理论上都是供货商x的商品，但是修改意见中却说y供货商未达到最低起送需求，此时需要考虑是否写错了商品的id，或者找错了商品的归属供货商，导致需要单独考虑那个错误商品的供货商的发货要求。\n接下来我将进行方案的调整。'''
-
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":cali_informaition})
-                                            logger.info(cali_informaition)
-                                            messages = read_json(context_path)
-                                            response = await self._call_openai_api(messages)
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":response})
-                                            yield json.dumps({
-                                                    "code": 200,
-                                                    "msg": "ok",
-                                                    "data":{
-                                                        "reasoning":{
-                                                            "role":"1",
-                                                            "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
-                                                            "stage":"1"},
-                                                        "product": []
-                                                        }
-                                                    })
-                                    except Exception as e:
-                                        continue
-                            logger.info("订单校准完成，正在生成最终方案，请稍等...")
-                            #如果方案结束，需要进一步总结方案
-                            system_prompt_summary = '''你是一名方案总结助手，你需要根据历史对话总结最终方案，你的回答将被正式作为最终方案呈现给用户，在撰写方案前，你需要判断用户的意图是为了让你给方案还只是让你简单的回答一个问题。
-                            你需要立足于用户最新的问题，不要被旧的问题所影响，如果你发现对于最新问题已经产生了回答，并且回答是和商品方案的制定无关，你可以直接进行转述（但是以你自己的口吻进行转述），此时不必给出方案，只要注意不能泄露数据库信息即可！不能泄露商品id和任何供货商信息。如果最后一个用户的问题是需要给出商品的购买方案，并且助手已经形成了初步的方案，你需要按照以下格式要求回复：
-                            1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含）和供应商id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
-                            格式要求：
-                            1.所有方案都必须带有完整的商品名称、单价、购买数量以及总金额的信息，不能是模糊的，不具体的，你需要用表格的形式整理最终的方案。
-                            2.最终方案的文本中不要包含任何与方案无关的符合，比如<time to end>以及任何函数调用符号。
-                            3.注意！提出的方案一定要满足最小发货金额和商品的起订量！如果发现方案不满足，请直接在订单中更改商品数目使得各供货商满足最小发货要求！
-                            4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！方案级别高于订单，方案中可以包含多个订单。
-                            5.在回答结尾处提出三到四个客户可能进一步想关心的问题。
-
-                            最高优先级的注意事项：
-                            你不具备自己给出方案的能力，只能严格按照历史给出的合规方案进行总结，若历史并未给出明确的方案，则你不能给出任何方案！
-                            所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
-                            如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
-
-                            方案参考要求：
-                            历史对话中会有一个通过可发货性检验的方案（同时满足各供应商的最低发货货值的要求以及商品的起订量的要求），针对那个方案进行总结。如果没有通过可发货性检验的方案或者历史信息中明确指出因为各方面原因无法给出下单的方案，则对客户如实进行反馈。
-                            如果历史对话中表示，虽然用户预算不满足发货需求，但是可以通过增大预算达到发货条件，并给出了可以通过可发货性检验的示例的方案，则你需要对那个示例的的方案进行总结！
-                            如果历史对话并没有明确给出方案，而是给一些模棱两可的提示，比如“我认为可以考虑购买xxx”，而不能提及详细的购买数量和订单的设计，则视作无法提供方案！
-                            
-                            严格禁止：
-                            为保护隐私，最终的总结中不得包含任何供应商相关的id，不得包含任何商品id，不得包含任何类别id！不要自己生成假的id，比如用A,B,C去代替原来的那些id。而是要严格不提供id！
-                            
-                            最终给出的商品表格应该类似于：
-                            | 商品名称                 | 单价    | 购买数量 | 总金额  |
-                            |------------------------|--------|--------|-------|
-                            | 现代牧业纯牛奶 250ml×12盒（全脂） | 23元    | 10箱     | 230元  |'''
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": f"{system_prompt_summary}"})
-                            messages = read_json(context_path)
-                            response_summary = await self._call_openai_api(messages)
-                            save_to_json(json_path=context_path,
-                            save_dict={"role": "assistant", "content": response_summary})
-                            logger.info(response_summary)
-
-
-                            #如果结束，需要额外的一步去提取商品信息
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "方案整理成功，正在整合相关商品信息，方便您下单，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            logger.info("方案整理成功，正在提取商品信息，请稍等...")
-                            max_try = 5
-                            n_try = 0
-                            product_dict = []
-                            while n_try < max_try:
-                                n_try += 1
-                                system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，你需要判断最新对话的用户意图，如果最新的对话显示用户的意图不是在让系统给出方案，而是询问某个非购物方案相关的问题，此时你整理的json直接为空的列表即可。如果最新的对话和商品方案的制定相关，且最后由智能体给出了一个或者多个潜在的方案，我需要你为最终的每一个方案提取出其所包含的商品名称、商品id、商品的购买件数以及商品的方案名称。注意，意图判断不要用文字的形式显示，直接输出json文件就可以。
-                                我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：
-                                [{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,“product_plan”:商品方案名称}]
-                                我需要你提取出的所有商品名称和商品id均来自于最终的一个或者多个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。购买数目的单位为数据库中的单位，比如数据库中单位为6瓶一组，则购买数目1代表购买一组。商品方案名称为包含该商品的方案名称，如果有多个方案包含该商品，则方案需要分开两个字典提取，不能两个方案写在一个字典里。
-                                你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
-                                如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
-                                messages = read_json(context_path)
-                                messages_extract = messages.copy()
-                                messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
-                                response = await self._call_openai_api(messages_extract)
-                                try:
-                                    product_dict = extract_json_simple(response)
-                                    break
-                                except Exception as e:
-                                    continue
-                                
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": response_summary,
-                                            "stage":"3"},
-                                        "product": product_dict
-                                        }
-                                    })
-                            logger.info(response)
-
-
-                        else:#代表这个回答是要求客户给出更加详细的提问的
-                            yield json.dumps({
-                            "code": 200,
-                            "msg": "ok",
-                            "data":{
-                                "reasoning":{
-                                    "role":"1",
-                                    "result": clean_agent_response_precise(response),
-                                    "stage":"3"},
-                                "product": []
-                                }
-                            })
-
-                            logger.info(response)
-                    else:
-                        yield json.dumps({
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result": "请您准确描述需求，包括商品类型以及预算。",
-                                "stage":"2"},
-                            "product": []
-                            }
-                        })
-                        logger.info("请您准确描述需求，包括商品类型以及预算。")
-                else:
-                    if clean_agent_response_precise(response) != "":
-                        yield json.dumps({
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result": clean_agent_response_precise(response),
-                                "stage":"1"},
-                            "product": []
-                            }
-                        })
-                        
-                        logger.info(response)
-                    else:
-                        yield json.dumps({
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result": "正在尝试调用工具",
-                                "stage":"1"},
-                            "product": []
-                            }
-                        })
-                        
-                        logger.info("正在尝试调用工具")
-                
-
-                    for round in range(max_round):
-                        chat_data = await self.chat(context_path=context_path,response=response)
-                        response = read_json(context_path)[-1]["content"]
-                        if chat_data["data"]["reasoning"]["stage"] != "2":#这里拦截最终回答，因为最终回答需要进一步整理商品信息
-                            yield json.dumps(chat_data)
-                        
-
-                        if chat_data["data"]["reasoning"]["stage"] == "2":
-                            yield json.dumps(chat_data)
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "初步方案完成，正在进行订单校准，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            pass_cali = False
-                            max_try = 5
-                            n_try = 0
-                            while not pass_cali:
-                                n_try += 1
-                                if n_try > max_try:
-                                    break
-                                system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，你需要判断最新对话的用户意图，如果最新的对话显示用户的意图不是在让系统给出方案，而是询问某个非购物方案相关的问题，此时你整理的json直接为空的列表即可。如果最新的对话和商品方案的制定相关，且最后由智能体给出了一个或者多个潜在的方案，我需要你为最终的每一个方案提取出其所包含的商品名称、商品id、商品的购买件数以及商品的方案名称。注意，意图判断不要用文字的形式显示，直接输出json文件就可以。
-                                我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：
-                                [{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,“product_plan”:商品方案名称}]
-                                我需要你提取出的所有商品名称和商品id均来自于最终的一个或者多个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。购买数目的单位为数据库中的单位，比如数据库中单位为6瓶一组，则购买数目1代表购买一组。商品方案名称为包含该商品的方案名称，如果有多个方案包含该商品，则方案需要分开两个字典提取，不能两个方案写在一个字典里。
-                                你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
-                                如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
-                                messages = read_json(context_path)
-                                messages_extract = messages.copy()
-                                messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
-                                response = await self._call_openai_api(messages_extract)
-                                try:
-                                    product_dict = extract_json_simple(response)
-                                except Exception as e:
-                                    continue
-
-                                if product_dict == []:
-                                    pass_cali = True
-                                else:
-                                    try:
-                                        validation_results = validate_order_plan(product_dict)
-                                        if all(is_valid for is_valid, _ in validation_results.values()):
-                                            pass_cali = True
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
-                                            logger.info("方案通过检验")
-
-                                        else:
-                                            cali_informaition = f'''方案存在不满足要求的地方，我需要按照提示直接在不满足条件的方案中增减商品的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。\n当客户预算充足时，尽量不要给出超过预算的方案！如果此时有某个商品未满足最低起送量，优先换成名称相同但是起送量更低的商品，或者适当降低其他满足起订量的商品的购买数目并提升本商品的购买数目。当提升商品数目必定导致明显超出预算，宁愿删除这个商品来满足预算，或者购买其他更低价格或者更低起订量的商品。\n注意，这一步不要尝试调用函数，而是直接基于已经掌握的信息去做微调。调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。注意，如果商品变动过大，方案名称需要进行修改。\n以下为不通过的原因：\n{format_validation_results(validation_results)}\n如果方案改动过大，注意需要修改方案名称，比如原先叫多样搭配方案，如果修改后只有一个商品了，就不能叫这个名字了。比如修改前是多供应商方案，修改后如果只有一家供应商了就也不能叫这个名字了。如果修改意见中出现了方案中不包含的供应商，比如，之前提出的方案中的商品理论上都是供货商x的商品，但是修改意见中却说y供货商未达到最低起送需求，此时需要考虑是否写错了商品的id，或者找错了商品的归属供货商，导致需要单独考虑那个错误商品的供货商的发货要求。\n接下来我将进行方案的调整。'''
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":cali_informaition})
-                                            logger.info(cali_informaition)
-                                            messages = read_json(context_path)
-                                            response = await self._call_openai_api(messages)
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":response})
-                                            yield json.dumps({
-                                                    "code": 200,
-                                                    "msg": "ok",
-                                                    "data":{
-                                                        "reasoning":{
-                                                            "role":"1",
-                                                            "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
-                                                            "stage":"1"},
-                                                        "product": []
-                                                        }
-                                                    })
-                                    except Exception as e:
-                                        continue
-
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "校准完成，正在生成方案，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            logger.info("订单校准完成，正在生成最终方案，请稍等...")
-                            #如果方案结束，需要进一步总结方案
-                            system_prompt_summary = '''你是一名方案总结助手，你需要根据历史对话总结最终方案，你的回答将被正式作为最终方案呈现给用户，在撰写方案前，你需要判断用户的意图是为了让你给方案还只是让你简单的回答一个问题。
-                            你需要立足于用户最新的问题，不要被旧的问题所影响，如果你发现对于最新问题已经产生了回答，并且回答是和商品方案的制定无关，你可以直接进行转述（但是以你自己的口吻进行转述），此时不必给出方案，只要注意不能泄露数据库信息即可！不能泄露商品id和任何供货商信息。如果最后一个用户的问题是需要给出商品的购买方案，并且助手已经形成了初步的方案，你需要按照以下格式要求回复：
-                            1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含）和供应商id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
-                            格式要求：
-                            1.所有方案都必须带有完整的商品名称、单价、购买数量以及总金额的信息，不能是模糊的，不具体的，你需要用表格的形式整理最终的方案。
-                            2.最终方案的文本中不要包含任何与方案无关的符合，比如<time to end>以及任何函数调用符号。
-                            3.注意！提出的方案一定要满足最小发货金额和商品的起订量！如果发现方案不满足，请直接在订单中更改商品数目使得各供货商满足最小发货要求！
-                            4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！方案级别高于订单，方案中可以包含多个订单。
-                            5.在回答结尾处提出三到四个客户可能进一步想关心的问题。
-
-                            最高优先级的注意事项：
-                            你不具备自己给出方案的能力，只能严格按照历史给出的合规方案进行总结，若历史并未给出明确的方案，则你不能给出任何方案！
-                            所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
-                            如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
-
-                            方案参考要求：
-                            历史对话中会有一个通过可发货性检验的方案（同时满足各供应商的最低发货货值的要求以及商品的起订量的要求），针对那个方案进行总结。如果没有通过可发货性检验的方案或者历史信息中明确指出因为各方面原因无法给出下单的方案，则对客户如实进行反馈。
-                            如果历史对话中表示，虽然用户预算不满足发货需求，但是可以通过增大预算达到发货条件，并给出了可以通过可发货性检验的示例的方案，则你需要对那个示例的的方案进行总结！
-                            如果历史对话并没有明确给出方案，而是给一些模棱两可的提示，比如“我认为可以考虑购买xxx”，而不能提及详细的购买数量和订单的设计，则视作无法提供方案！
-                            
-                            严格禁止：
-                            为保护隐私，最终的总结中不得包含任何供应商相关的id，不得包含任何商品id，不得包含任何类别id！不要自己生成假的id，比如用A,B,C去代替原来的那些id。而是要严格不提供id！
-                            
-                            最终给出的商品表格应该类似于：
-                            | 商品名称                 | 单价    | 购买数量 | 总金额  |
-                            |------------------------|--------|--------|-------|
-                            | 现代牧业纯牛奶 250ml×12盒（全脂） | 23元    | 10箱     | 230元  |'''
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": f"{system_prompt_summary}"})
-                            messages = read_json(context_path)
-                            response_summary = await self._call_openai_api(messages)
-                            save_to_json(json_path=context_path,
-                            save_dict={"role": "assistant", "content": response_summary})
-                            logger.info(response_summary)
-
-                            #如果结束，需要额外的一步去提取商品信息
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "方案整理成功，正在整合相关商品信息，方便您下单，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            logger.info("方案整理成功，正在提取商品信息，请稍等...")
-                            max_try = 3
-                            n_try = 0
-                            product_dict = []
-                            while n_try < max_try:
-                                n_try += 1
-                                system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，你需要判断最新对话的用户意图，如果最新的对话显示用户的意图不是在让系统给出方案，而是询问某个非购物方案相关的问题，此时你整理的json直接为空的列表即可。如果最新的对话和商品方案的制定相关，且最后由智能体给出了一个或者多个潜在的方案，我需要你为最终的每一个方案提取出其所包含的商品名称、商品id、商品的购买件数以及商品的方案名称。注意，意图判断不要用文字的形式显示，直接输出json文件就可以。
-                                我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：
-                                [{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,“product_plan”:商品方案名称}]
-                                我需要你提取出的所有商品名称和商品id均来自于最终的一个或者多个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。购买数目的单位为数据库中的单位，比如数据库中单位为6瓶一组，则购买数目1代表购买一组。商品方案名称为包含该商品的方案名称，如果有多个方案包含该商品，则方案需要分开两个字典提取，不能两个方案写在一个字典里。
-                                你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
-                                如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
-                                messages = read_json(context_path)
-                                messages_extract = messages.copy()
-                                messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
-                                response = await self._call_openai_api(messages_extract)
-                                try:
-                                    product_dict = extract_json_simple(response)
-                                    break
-                                except Exception as e:
-                                    continue
-                                
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": response_summary,
-                                            "stage":"3"},
-                                        "product": product_dict
-                                        }
-                                    })
-                            logger.info(response)
+                                            "code": 200,
+                                            "msg": "ok",
+                                            "data":{
+                                                "reasoning":{"role":"1",
+                                                            "result":"超限阶段总结出现错误，请稍后重试",
+                                                            "stage":"3"},
+                                                "product": []
+                                                }
+                                            })
                             break
-                        if round == max_round -1:
-                            interval_prompt = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。若你感觉无法给出有效的回答，请说：抱歉，我暂时无法为您提供有价值的信息。
-                            供货商组合策略：
-                            1. 每一个商品都有一个所属的供货商、最低发货数目以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合多个合适的供货商旗下的产品，同时需要达到每个供货商的最小供货需求以及商品的最少发货件数的需求才能发货。
-                            2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求以及每个商品的最少发货件数，同时尽可能满足客户的需求。
-                            3. 分两种情况处理： 
-                            （1）如果所有的供货商的最小发货需求以及商品的起订量和客户的需求之间存在矛盾：
-                            一定要优先满足供货商最低进货需求，否则不可以发货！可以不一定严格满足客户的预算的方案，让客户进行参考。注意，在尽可能接近用户预算的情况下给出方案！不要用户预算200元，结果给出400元的方案，此时满足最低发货要求，且最接近用户预算就可以！注意检查数值，一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案，硬说这个方案满足进货商的要求。
-                            （2）如果供货商的最小发货需求以及商品的起订量和客户的预算之间不存在矛盾：
-                            直接给出满足客户需求且满足供货商需求和商品的起订量的2-3个方案。需要看情况组合一个或者多个供应商的购买方案，并把每个供货商的购买方案完整的制定出来（包含商品、数量、总金额），保证商品和供货商的多样性，既满足所有供应商的最小发货要求以及商品的最低发货件数，又满足客户预算，注意，这个方案中每个供货商的下单金额加起来要把客户预算要尽可能花完。除非选一家就可以有足够强的商品多样性，否则选多家供货商的商品共同形成方案。
-                            4.一站式购物不是必须要有，需要谨慎处理，不要强行把不属于该供货商的商品放到该供货商的归属下。
-                            严格遵守：
-                            1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
-                            2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
-                            3.如果有你还没有来得及去检索的商品，不要编造其商品名称和id，并不要编造价格，因为所有的价格都必须要严格来自于我们的数据库。你可以建议用户进一步查询，而不是给一个编造的结果。
-                            4.重要：无论什么方案，需要尽可能花完客户的预算！不要让客户自己去补商品达到预算，你的方案需要一步到位符合要求。
-                            5.注意！提出的方案一定要满足最小发货金额和商品的起订量！
-                            6.当用户预算和供货商起送金额不矛盾的时候，无论什么方案，都要严格保障供应商的最低起送金额和商品的起订量得到保障。
-
-                            严格禁止：
-                            严格禁止在思考过程或者形成的方案中直接复制黏贴数据库的原始信息。你需要用自己的语言进行加工处理！
-
-                            方案优先策略：
-                            如果用户的预算不足，你可以直接增加预算，使得可以制定出满足下单要求的订单。记住！无论如何，尽可能给出一个可以实际下单的订单，哪怕用户的预算非常低！
-
-                            名词解释：
-                            起订量为商品最低的购买数量，不是让你只能按着这个数目购买，当预算充足的时候，实际下单数量可以远远超过这个数量。
-                            最小发货货值为下单此供货商商品的最低发货货值，当预算充足的时候，实际下单货值可以远远超过这个货值。
-
-                            最高优先级的注意事项：
-                            保证各个商品的订购数目满足最低下单量！方案中每个供货商满足最小下单货值才能满足起送条件！如果用户预算不足或者预算变动，请调整方案使其满足商品起订量和最小下单货值，可以删除不那么重要的商品，并且提高重要的商品的订购件数满足起订量！
-                            如果用户的预算不足，你可以适当增加预算，使得可以制定出满足下单要求的订单。
-                            如果用户预算较高，务必把各方案加到满足客户预算！不能客户要求十万元的订单，你给出一个一千多元的方案。'''
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": f"{interval_prompt}"})
+                        try:
                             messages = read_json(context_path)
-
                             response = await self._call_openai_api(messages)
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "assistant", "content": response})
-                            
-                            logger.info(response)
-
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "初步方案完成，正在进行订单校准，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            pass_cali = False
-                            max_try = 3
-                            n_try = 0
-                            while not pass_cali:
-                                n_try += 1
-                                if n_try > max_try:
-                                    break
-                                system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，你需要判断最新对话的用户意图，如果最新的对话显示用户的意图不是在让系统给出方案，而是询问某个非购物方案相关的问题，此时你整理的json直接为空的列表即可。如果最新的对话和商品方案的制定相关，且最后由智能体给出了一个或者多个潜在的方案，我需要你为最终的每一个方案提取出其所包含的商品名称、商品id、商品的购买件数以及商品的方案名称。注意，意图判断不要用文字的形式显示，直接输出json文件就可以。
-                                我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：
-                                [{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,“product_plan”:商品方案名称}]
-                                我需要你提取出的所有商品名称和商品id均来自于最终的一个或者多个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。购买数目的单位为数据库中的单位，比如数据库中单位为6瓶一组，则购买数目1代表购买一组。商品方案名称为包含该商品的方案名称，如果有多个方案包含该商品，则方案需要分开两个字典提取，不能两个方案写在一个字典里。
-                                你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
-                                如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
-                                messages = read_json(context_path)
-                                messages_extract = messages.copy()
-                                messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
-                                response = await self._call_openai_api(messages_extract)
-                                try:
-                                    product_dict = extract_json_simple(response)
-                                except Exception as e:
-                                    continue
-
-                                if product_dict == []:
-                                    pass_cali = True
-                                else:
-                                    try:
-                                        validation_results = validate_order_plan(product_dict)
-                                        if all(is_valid for is_valid, _ in validation_results.values()):
-                                            pass_cali = True
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":f"{format_validation_results(validation_results)}\n所有方案满足供应商最低发货金额要求以及商品最低起订量的要求，可以进行最终的总结。"})
-
-                                        else:
-                                            cali_informaition = f'''方案存在不满足要求的地方，我需要按照提示直接在不满足条件的方案中增减商品的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。\n当客户预算充足时，尽量不要给出超过预算的方案！如果此时有某个商品未满足最低起送量，优先换成名称相同但是起送量更低的商品，或者适当降低其他满足起订量的商品的购买数目并提升本商品的购买数目。当提升商品数目必定导致明显超出预算，宁愿删除这个商品来满足预算，或者购买其他更低价格或者更低起订量的商品。\n注意，这一步不要尝试调用函数，而是直接基于已经掌握的信息去做微调。调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。注意，如果商品变动过大，方案名称需要进行修改。\n以下为不通过的原因：\n{format_validation_results(validation_results)}\n如果方案改动过大，注意需要修改方案名称，比如原先叫多样搭配方案，如果修改后只有一个商品了，就不能叫这个名字了。比如修改前是多供应商方案，修改后如果只有一家供应商了就也不能叫这个名字了。如果修改意见中出现了方案中不包含的供应商，比如，之前提出的方案中的商品理论上都是供货商x的商品，但是修改意见中却说y供货商未达到最低起送需求，此时需要考虑是否写错了商品的id，或者找错了商品的归属供货商，导致需要单独考虑那个错误商品的供货商的发货要求。\n接下来我将进行方案的调整。'''
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":cali_informaition})
-                                            logger.info(cali_informaition)
-                                            messages = read_json(context_path)
-                                            response = await self._call_openai_api(messages)
-                                            save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content":response})
-                                            yield json.dumps({
-                                                    "code": 200,
-                                                    "msg": "ok",
-                                                    "data":{
-                                                        "reasoning":{
-                                                            "role":"1",
-                                                            "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
-                                                            "stage":"1"},
-                                                        "product": []
-                                                        }
-                                                    })
-                                    except Exception as e:
-                                        continue
-                            #开始总结信息
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "订单校准完成，正在生成最终方案，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            logger.info("校准完成，正在生成方案，请稍等...")
-                            #如果方案结束，需要进一步总结方案
-                            system_prompt_summary = '''你是一名方案总结助手，你需要根据历史对话总结最终方案，你的回答将被正式作为最终方案呈现给用户，在撰写方案前，你需要判断用户的意图是为了让你给方案还只是让你简单的回答一个问题。
-                            你需要立足于用户最新的问题，不要被旧的问题所影响，如果你发现对于最新问题已经产生了回答，并且回答是和商品方案的制定无关，你可以直接进行转述（但是以你自己的口吻进行转述），此时不必给出方案，只要注意不能泄露数据库信息即可！不能泄露商品id和任何供货商信息。如果最后一个用户的问题是需要给出商品的购买方案，并且助手已经形成了初步的方案，你需要按照以下格式要求回复：
-                            1. 最终方案中出现的所有商品都要带有完整的商品名称（必须包含）和商品的id（必须包含）和供应商id（必须包含），名称和id都必须要直接来源于数据库，不允许编造名称或者id！
-                            格式要求：
-                            1.所有方案都必须带有完整的商品名称、单价、购买数量以及总金额的信息，不能是模糊的，不具体的，你需要用表格的形式整理最终的方案。
-                            2.最终方案的文本中不要包含任何与方案无关的符合，比如<time to end>以及任何函数调用符号。
-                            3.注意！提出的方案一定要满足最小发货金额和商品的起订量！如果发现方案不满足，请直接在订单中更改商品数目使得各供货商满足最小发货要求！
-                            4.最终回答要正式！可以用订单一、订单二、方案一、方案二等描述方法，不要用表一、表二的形式描述！方案级别高于订单，方案中可以包含多个订单。
-                            5.在回答结尾处提出三到四个客户可能进一步想关心的问题。
-
-                            最高优先级的注意事项：
-                            你不具备自己给出方案的能力，只能严格按照历史给出的合规方案进行总结，若历史并未给出明确的方案，则你不能给出任何方案！
-                            所有方案以表格形式呈现，不得遗漏商品名称，商品id，供货商id，购买数目，购买金额。
-                            如果历史信息反映出最终没有方案给出或者无法给出方案，则如实反馈信息。不允许私自给出任何方案！
-
-                            方案参考要求：
-                            历史对话中会有一个通过可发货性检验的方案（同时满足各供应商的最低发货货值的要求以及商品的起订量的要求），针对那个方案进行总结。如果没有通过可发货性检验的方案或者历史信息中明确指出因为各方面原因无法给出下单的方案，则对客户如实进行反馈。
-                            如果历史对话中表示，虽然用户预算不满足发货需求，但是可以通过增大预算达到发货条件，并给出了可以通过可发货性检验的示例的方案，则你需要对那个示例的的方案进行总结！
-                            如果历史对话并没有明确给出方案，而是给一些模棱两可的提示，比如“我认为可以考虑购买xxx”，而不能提及详细的购买数量和订单的设计，则视作无法提供方案！
-                            
-                            严格禁止：
-                            为保护隐私，最终的总结中不得包含任何供应商相关的id，不得包含任何商品id，不得包含任何类别id！不要自己生成假的id，比如用A,B,C去代替原来的那些id。而是要严格不提供id！
-                            
-                            最终给出的商品表格应该类似于：
-                            | 商品名称                 | 单价    | 购买数量 | 总金额  |
-                            |------------------------|--------|--------|-------|
-                            | 现代牧业纯牛奶 250ml×12盒（全脂） | 23元    | 10箱     | 230元  |
-                            '''
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": f"{system_prompt_summary}"})
-                            messages = read_json(context_path)
-                            response_summary = await self._call_openai_api(messages)
-                            save_to_json(json_path=context_path,
-                            save_dict={"role": "assistant", "content": response_summary})
-                            logger.info(response_summary)
-
-
-                            #如果结束，需要额外的一步去提取商品信息
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": "方案整理成功，正在整合相关商品信息，方便您下单，请稍等...",
-                                            "stage":"1"},
-                                        "product": []
-                                        }
-                                    })
-                            logger.info("方案整理成功，正在提取商品信息，请稍等...")
-                            max_try = 3
-                            n_try = 0
-                            product_dict = []
-                            while n_try < max_try:
-                                n_try += 1
-                                system_prompt_pruduct_extract = '''你是一名商品信息提取助手。你将会看到一段历史对话，你需要判断最新对话的用户意图，如果最新的对话显示用户的意图不是在让系统给出方案，而是询问某个非购物方案相关的问题，此时你整理的json直接为空的列表即可。如果最新的对话和商品方案的制定相关，且最后由智能体给出了一个或者多个潜在的方案，我需要你为最终的每一个方案提取出其所包含的商品名称、商品id、商品的购买件数以及商品的方案名称。注意，意图判断不要用文字的形式显示，直接输出json文件就可以。
-                                我需要你使用json的格式返回给我一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：
-                                [{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,“product_plan”:商品方案名称}]
-                                我需要你提取出的所有商品名称和商品id均来自于最终的一个或者多个方案，且所有商品名称和商品id均真实来自于数据库，不得胡乱编造！并且商品名称要完整！比如茶π（蜜桃乌龙）不能只提取茶π。购买数目的单位为数据库中的单位，比如数据库中单位为6瓶一组，则购买数目1代表购买一组。商品方案名称为包含该商品的方案名称，如果有多个方案包含该商品，则方案需要分开两个字典提取，不能两个方案写在一个字典里。
-                                你不需要有任何额外的推理，直接输出我们规定格式的json格式，不要有任何多余的文字或者符号。
-                                如果最终的方案不是有效的方案，或者只是一段返回给用户要求其改进需求描述的文本，或者不包含任何商品，则直接返回为空列表即可。'''
-                                messages = read_json(context_path)
-                                messages_extract = messages.copy()
-                                messages_extract.append({"role": "system", "content": f"{system_prompt_pruduct_extract}"})
-                                response = await self._call_openai_api(messages_extract)
-                                try:
-                                    product_dict = extract_json_simple(response)
-                                    break
-                                except Exception as e:
-                                    continue
+                            assert "function" in response
+                            assert "complete_task_with_plan" in response or "complete_task_without_plan" in response
+                            if "complete_task_with_plan" in response:
+                                pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                                match = re.search(pattern, response.strip(), re.DOTALL)
+                                assert comprehensive_json_validation(match.group(1))[0]#确保json格式的字符串是正确的
+                                para = json.loads(match.group(1))
                                 
-                            yield json.dumps({
-                                    "code": 200,
-                                    "msg": "ok",
-                                    "data":{
-                                        "reasoning":{
-                                            "role":"1",
-                                            "result": response_summary,
-                                            "stage":"3"},
-                                        "product": product_dict
-                                        }
-                                    })
-                            logger.info(response)
-                            break
+                                async for json_data in complete_task_with_plan(para,messages,self._call_openai_api,context_path):
+                                    yield json.dumps(json_data)
+                                
+                                break
+                            if "complete_task_without_plan" in response:
+                                pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                                match = re.search(pattern, response.strip(), re.DOTALL)
+                                para = json.loads(match.group(1))
+                                response = complete_task_without_plan(para)
+                                logger.info(json_data)
+                                yield json.dumps({
+                                            "code": 200,
+                                            "msg": "ok",
+                                            "data":{
+                                                "reasoning":{"role":"1",
+                                                            "result":response,
+                                                            "stage":"3"},
+                                                "product": []
+                                                }
+                                            })
+                                break
                         
 
-        except Exception as e:
-            #import pdb;pdb.set_trace()
-            error_info = get_error_info(e)
-            logger.info(error_info["message"])
-            yield json.dumps({
-                    "code": 201,
-                    "msg": error_info["message"],
-                    "data":{
-                        "reasoning":{
-                            "role": "1", #//枚举  1-货渠    2-货涯
-                            "result": "出现错误，请重新尝试",
-                            "stage": "1",#// 0-观察  1-思考  2-最终回答 ",标记文本内容枚举：思考还是最终回答检索数据库的观察",
-                        },
-                        "product": []
-                    }
-                    })
+                        except:
+                            save_to_json(json_path=context_path,
+                                save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_plan或者complete_task_without_plan工具结束对话。所有返回的信息都不能暴露数据库隐私！"})
+                            
+                    
+
+
+
+                    
+                    
+                    
+                    break
+
+
+        logger.info("正常走完流程")           
+
+        # except Exception as e:
+        #     #import pdb;pdb.set_trace()
+        #     error_info = get_error_info(e)
+        #     logger.info(error_info["message"])
+        #     yield json.dumps({
+        #             "code": 201,
+        #             "msg": error_info["message"],
+        #             "data":{
+        #                 "reasoning":{
+        #                     "role": "1", #//枚举  1-货渠    2-货涯
+        #                     "result": "出现错误，请重新尝试",
+        #                     "stage": "1",#// 0-观察  1-思考  2-最终回答 ",标记文本内容枚举：思考还是最终回答检索数据库的观察",
+        #                 },
+        #                 "product": []
+        #             }
+        #             })
 
     
     async def intent_recognization(self,messages):
@@ -1033,23 +720,123 @@ class OpenAIAgent_HQ:
         在第一次对话既没有调用工具、又没有出现结束标志、又没有给出方案的时候，识别其是不是需要返回给用户进行展示的内容。
         '''
         messages = [item for item in messages if item["role"] != "system"]
-        system_prompt = '''你是一个二元意图识别助手。你需要根据消息列表对助手进行意图判断，如果助手最新输出的内容是需要直接返回给用户的，你需要直接输出<time to end>，如果助手输出的内容是需要调用工具或者在agent内部进一步思考的信息，则输出<do not need to end>。
-        比如：
-        assistant：问您的小店主要面向哪些客户群体（如学生、上班族、家庭用户等）？以及您的小店地理位置属于哪类（如学校旁、居民区、工业区、城郊等）？这些信息有助于推荐更适合您销售的产品组合。
-        判断结果：这就是一个需要返回给用户的内容，应该输出<time to end>
+        messages.append({"role": "system", "content": self.system_prompt_of_intent_recognization})
+        n_try_max = 5
+        n_try = 0
+        while n_try <= n_try_max:
+            n_try += 1
+            response = await self._call_openai_api(messages)
+            messages.append({"role": "assistant", "content": response})
+            try:
+                json_data = extract_json_simple(response)
+                assert 'strategy_id' in json_data.keys()
+                assert 'content' in json_data.keys()
+                assert json_data['strategy_id'] in [1,2]
+                break
+            except:
+                logger.warning(f"意图识别时出现json解析错误，正在重试，出错的json如下：\n{response}")
+                messages.append({"role":"assistant","content":f"意图识别时出现json解析错误，正在重试，出错的json如下，请严格按照要求的json格式输出：\n{response}"})
 
-        assistant：最终方案如下....
-        判断结果：agent给出的购买方案一律需要经过后期的加工处理才能给到用户，应该输出<do not time to end>
+        if n_try > n_try_max:
+            json_data = {'strategy_id': 1, 'content': "对不起，出现错误，请重试！"}
+        return json_data
+
+    async def product_info_extract(self,messages):
+        messages = [item for item in messages if item["role"] != "system"]
+        messages.append({"role": "system", "content": self.system_prompt_product_info_extract})
+        n_try_max = 5
+        n_try = 0
+        while n_try <= n_try_max:
+            n_try += 1
+            response = await self._call_openai_api(messages)
+            messages.append({"role": "assistant", "content": response})
+            
+            try:
+                json_data = extract_json_simple(response)
+                if len(json_data) > 0:
+                    assert validate_product_structure(json_data)
+                break
+            except:
+                logger.warning(f"提取商品信息时出现json解析错误，需要重试，出错的json如下，请严格按照要求的json格式输出：\n{response}")
+                messages.append({"role":"assistant","content":f"提取商品信息时出现json解析错误，需要重试，出错的json如下，请严格按照要求的json格式输出，如果没有方案，json中请输出空列表即可：\n{response}"})
         
-        assistant：我应该调用工具去检索对应的商品。
-        判断结果：这不是一个需要返回给用户的内容，而是需要在agent内部进一步思考的内容。应该输出<do not time to end>'''
-        messages.append({"role": "system", "content": system_prompt})
+        if n_try > n_try_max:
+            json_data = []
+        return json_data,response
+    
+    async def cali_product_dict(self,product_dict,messages):
+        cali_messages = messages.copy()#构建一个私有的上下文，这些操作不影响主智能体的上下文
+        pass_cali = False
+        max_try = 5
+        n_try = 0
+        while not pass_cali:
+            n_try += 1
+            if n_try > max_try:
+                yield {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": "发生异常，请重试",
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            }
+            try:
+                merged_products = [dict(product, product_plan=plan['product_plan']) for plan in product_dict for product in plan['product']]
+                validation_results = validate_order_plan(merged_products)
+                if all(is_valid for is_valid, _ in validation_results.values()):
+                    pass_cali = True
+                    logger.info(format_validation_results(validation_results))
+                    logger.info(product_dict)
+                    yield {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": "",
+                                    "stage":"3"},
+                                "product": product_dict
+                                }
+                            }
+                    
+                else:
+                    cali_informaition = f'''方案存在不满足要求的地方，我需要按照提示直接在不满足条件的方案中增减商品的件数以使其符合要求，而不是直接删除不符合要求的方案，高于用户的预算是被允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。\n当客户预算充足时，尽量不要给出超过预算的方案！如果此时有某个商品未满足最低起送量，优先换成名称相同但是起送量更低的商品，或者适当降低其他满足起订量的商品的购买数目并提升本商品的购买数目。当提升商品数目必定导致明显超出预算，宁愿删除这个商品来满足预算，或者购买其他更低价格或者更低起订量的商品。\n注意，这一步不要尝试调用函数，而是直接基于已经掌握的信息去做微调。调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。注意，如果商品变动过大，方案名称需要进行修改。\n以下为不通过的原因：\n{format_validation_results(validation_results)}\n如果方案改动过大，注意需要修改方案名称，比如原先叫多样搭配方案，如果修改后只有一个商品了，就不能叫这个名字了。比如修改前是多供应商方案，修改后如果只有一家供应商了就也不能叫这个名字了。如果修改意见中出现了方案中不包含的供应商，比如，之前提出的方案中的商品理论上都是供货商x的商品，但是修改意见中却说y供货商未达到最低起送需求，此时需要考虑是否写错了商品的id，或者找错了商品的归属供货商，导致需要单独考虑那个错误商品的供货商的发货要求。\n注意，你需要使用json的格式返回一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个例子：'''
+                    cali_informaition += '''[{“product_plan”:商品方案名称一,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目},...]},{“product_plan”:商品方案名称二,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称，"advantage"为这个方案的优点，"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id和商品购买数目为int格式，商品名称为字符串格式。\n接下来我将进行方案的调整。'''
+
+                    cali_messages.append({"role": "assistant", "content":cali_informaition})
+                    logger.info(cali_informaition)
+                    response = await self._call_openai_api(cali_messages)
+                    product_dict = extract_json_simple(response)
+                    cali_messages.append({"role":"assistant","content":response})
+                    assert validate_product_structure(product_dict)#确保提取出来的json格式正确
+                    
+                    yield {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            }
+            except Exception as e:
+                cali_messages.append({"role": "assistant", "content":'json格式不正确或未按要求填写，我需要注意格式规范！'})
+                logger.warning("校准过程中出现错误")
+    
+    async def summary_and_filter_secret(self,messages):
+        '''
+        对product为空的文本进行去隐私化处理
+        '''
+        messages = [item for item in messages if item["role"] != "system"]
+        messages.append({"role": "system", "content": self.system_prompt_summary_for_secret_filtering})
         response = await self._call_openai_api(messages)
-        if "<time to end>" in response:
-            if_end = True
-        else:
-            if_end = False
-        return if_end
+        
+        return response
 
     def get_history(self) -> List[Dict[str, str]]:
         """
@@ -1246,7 +1033,295 @@ class OpenAIAgent_HY:
             summary += f"{i}. [{record['action']}] {record['content'][:100]}...\n"
         
         return summary
+
+def validate_json_syntax(json_str):
+    """验证JSON字符串的基本语法"""
+    try:
+        data = json.loads(json_str)
+        print("✅ JSON语法正确")
+        return True, data
+    except json.JSONDecodeError as e:
+        print(f"❌ JSON语法错误: {e}")
+        return False, None
+
+def analyze_json_structure(json_str):
+    """详细分析JSON字符串结构"""
+    print("=== JSON结构分析 ===")
+    print(f"字符串长度: {len(json_str)}")
+    print(f"前200个字符: {json_str[:200]}...")
     
+    # 检查常见问题
+    if not json_str.strip():
+        print("❌ 字符串为空")
+        return
+    
+    # 检查起始字符
+    first_char = json_str.strip()[0]
+    if first_char not in ['{', '[']:
+        print(f"❌ 起始字符应为'{{'或'['，但找到'{first_char}'")
+    
+    # 检查引号配对
+    double_quotes_count = json_str.count('"')
+    if double_quotes_count % 2 != 0:
+        print(f"❌ 双引号数量不匹配: {double_quotes_count}")
+    
+    # 检查括号配对
+    brace_pairs = json_str.count('{') - json_str.count('}')
+    bracket_pairs = json_str.count('[') - json_str.count(']')
+    
+    if brace_pairs != 0:
+        print(f"❌ 花括号不匹配，差值: {brace_pairs}")
+    if bracket_pairs != 0:
+        print(f"❌ 方括号不匹配，差值: {bracket_pairs}")
+
+def check_duplicate_keys(json_str):
+    """检查JSON字符串中是否有重复的键"""
+    # 查找所有键的位置
+    import re
+    pattern = r'"([^"]+)":'
+    keys = re.findall(pattern, json_str)
+    
+    key_counts = {}
+    for key in keys:
+        key_counts[key] = key_counts.get(key, 0) + 1
+    
+    duplicates = {k: v for k, v in key_counts.items() if v > 1}
+    if duplicates:
+        print("❌ 发现重复的键:")
+        for key, count in duplicates.items():
+            print(f"  '{key}': 出现{count}次")
+        return False
+    else:
+        print("✅ 没有重复的键")
+        return True
+
+def check_scheme_separation(json_str):
+    """检查方案之间的分隔是否正确"""
+    # 查找方案对象的分隔
+    scheme_endings = []
+    pos = 0
+    
+    while True:
+        # 查找闭合花括号后跟逗号的位置
+        end_brace = json_str.find('}', pos)
+        if end_brace == -1:
+            break
+        
+        # 检查后面是否是逗号（表示还有下一个方案）
+        if end_brace + 1 < len(json_str):
+            next_char = json_str[end_brace + 1]
+            if next_char == ',':
+                print(f"✅ 位置 {end_brace}: 方案正确分隔")
+            elif next_char == ']':
+                print(f"✅ 位置 {end_brace}: 最后一个方案")
+            else:
+                print(f"❌ 位置 {end_brace}: 期望','或']'，但找到'{next_char}'")
+        
+        pos = end_brace + 1
+
+def comprehensive_json_validation(json_str):
+    """综合验证JSON字符串"""
+    print("开始综合验证...")
+    
+    # 1. 基础检查
+    print("\n1. 基础语法检查:")
+    is_valid, data = validate_json_syntax(json_str)
+    
+    if not is_valid:
+        print("\n2. 详细结构分析:")
+        analyze_json_structure(json_str)
+        
+        print("\n3. 重复键检查:")
+        check_duplicate_keys(json_str)
+        
+        print("\n4. 方案分隔检查:")
+        check_scheme_separation(json_str)
+        
+        return False, None
+    
+    # 5. 结构验证（如果语法正确）
+    print("\n5. 数据结构验证:")
+    if isinstance(data, dict) and 'content' in data:
+        content = data['content']
+        if isinstance(content, list):
+            print(f"✅ 找到 {len(content)} 个方案")
+            for i, scheme in enumerate(content):
+                if 'product_plan' in scheme:
+                    print(f"  方案{i+1}: {scheme['product_plan']}")
+                else:
+                    print(f"❌ 方案{i+1}缺少'product_plan'键")
+        else:
+            print("❌ 'content'应该是列表")
+    else:
+        print("❌ 缺少'content'键或顶层不是对象")
+    
+    return True, data
+
+def validate_product_structure(data):
+    """
+    验证产品方案数据结构是否符合指定格式
+    
+    Args:
+        data: 待验证的数据
+        
+    Returns:
+        bool: 如果结构完全匹配返回True，否则返回False
+    """
+    # 检查顶层是否为列表
+    if not isinstance(data, list):
+        return False
+    
+    for plan_dict in data:
+        # 检查每个方案是否为字典
+        if not isinstance(plan_dict, dict):
+            return False
+        
+        # 检查必需的键是否存在
+        required_keys = {"product_plan", "product","advantage"}
+        if not required_keys.issubset(plan_dict.keys()):
+            return False
+        
+        # 检查product_plan的值类型
+        if not isinstance(plan_dict["product_plan"], str):
+            return False
+        
+        # 检查product_plan的值类型
+        if not isinstance(plan_dict["advantage"], str):
+            return False
+        
+        # 检查product的值是否为列表
+        if not isinstance(plan_dict["product"], list):
+            return False
+        
+        # 检查product列表中的每个元素
+        for product in plan_dict["product"]:
+            if not isinstance(product, dict):
+                return False
+            
+            # 检查产品字典中的必需键
+            product_required_keys = {"product_id", "product_name", "product_qty"}
+            if not product_required_keys.issubset(product.keys()):
+                return False
+            
+            # 检查产品字段的数据类型
+            if not isinstance(product["product_id"], int):
+                return False
+            if not isinstance(product["product_name"], str):
+                return False
+            if not isinstance(product["product_qty"], int):
+                return False
+    
+    return True
+
+def enhance_product_dict(product_dict):
+    """
+    根据product_df增强product_dict中的产品信息
+    """
+    product_df = pd.read_csv(CONFIG["database_path"])
+    # 创建一个字典，key是商品id，value是商品信息
+    product_info_dict = {}
+    
+    for idx, row in product_df.iterrows():
+        product_id = row['商品id']
+        product_info_dict[product_id] = {
+            'product_name': row['商品名称'] + row['规格'] if "规格" in row.index else row['商品名称'],
+            'product_cost': row['进价'],  # 使用进价作为真正的商品单价
+            'supplier_id': row['供货商ID']
+        }
+    
+    enhanced_plans = []
+    
+    for plan in product_dict:
+        # 创建增强后的计划副本
+        enhanced_plan = plan.copy()
+        enhanced_products = []
+        total_real_cost = 0
+        
+        for product in plan['product']:
+            product_id = product['product_id']
+            
+            if product_id in product_info_dict:
+                info = product_info_dict[product_id]
+                
+                # 创建增强后的产品信息
+                enhanced_product = {
+                    'product_id': product_id,
+                    'product_name': info['product_name'],  # 添加真实商品名称
+                    'product_qty': product['product_qty'],
+                    'product_cost': info['product_cost'],  # 添加真实商品成本
+                    'supplier_id': info['supplier_id']  # 添加供货商ID
+                }
+                
+                enhanced_products.append(enhanced_product)
+                # 计算真实总成本
+                total_real_cost += info['product_cost'] * product['product_qty']
+            else:
+                # 如果商品ID在product_df中不存在，保留原信息
+                enhanced_product = product.copy()
+                enhanced_product['supplier_id'] = None
+                enhanced_products.append(enhanced_product)
+                total_real_cost += product['product_cost'] * product['product_qty']
+        
+        # 添加真实总开销
+        enhanced_plan['plan_cost'] = total_real_cost
+        # 更新product列表
+        enhanced_plan['product'] = enhanced_products
+        
+        # # 添加预算使用比例
+        # enhanced_plan['budget_utilization_rate'] = round(total_real_cost / plan['user_budget'], 4)
+        
+        enhanced_plans.append(enhanced_plan)
+    
+    return enhanced_plans
+
+def format_product_plan_markdown(product_dict):
+    """将产品方案字典格式化为Markdown格式"""
+    md_strings = []
+    
+    for i, plan in enumerate(product_dict, 1):
+        md_str = f"## 方案{i}: {plan['product_plan']}\n\n"
+        
+        # 方案信息表格
+        md_str += "| 项目 | 数值 |\n"
+        md_str += "|------|------|\n"
+        md_str += f"| 预算 | {plan['user_budget']}元 |\n"
+        md_str += f"| 实际成本 | {plan['plan_cost']}元 |\n"
+        md_str += f"| 预算使用率 | {(plan['plan_cost']/plan['user_budget']*100):.1f}% |\n"
+        md_str += f"| 预算状态 | {'✅ 在预算内' if plan['plan_cost'] <= plan['user_budget'] else '⚠️ 超预算'} |\n\n"
+        
+        # 方案优势
+        md_str += f"**方案优势**: {plan['advantage']}\n\n"
+        
+        # 商品列表
+        md_str += "### 商品清单\n\n"
+        for j, product in enumerate(plan['product'], 1):
+            product_total = product['product_qty'] * product['product_cost']
+            md_str += f"#### {j}. {product['product_name']}\n"
+            md_str += f"- **商品ID**: {product['product_id']}\n"
+            md_str += f"- **数量**: {product['product_qty']}件\n"
+            md_str += f"- **单价**: {product['product_cost']}元\n"
+            md_str += f"- **小计**: {product_total}元\n"
+            md_str += f"- **供货商ID**: {product.get('supplier_id', '未知')}\n\n"
+        
+        # 方案总结
+        md_str += f"**方案总结**: 本方案包含{len(plan['product'])}种商品，总成本{plan['plan_cost']}元"
+        if plan['plan_cost'] > plan['user_budget']:
+            md_str += f"，超出预算{plan['plan_cost'] - plan['user_budget']}元"
+        elif plan['plan_cost'] < plan['user_budget']:
+            md_str += f"，节省预算{plan['user_budget'] - plan['plan_cost']}元"
+        md_str += "。\n\n"
+        md_str += "---\n\n"
+        
+        md_strings.append(md_str)
+    
+    # 添加报告标题
+    result = "# 商品采购方案报告\n\n"
+    result += "*生成时间: 2024年*\n\n"
+    result += "---\n\n"
+    result += "".join(md_strings)
+    
+    return result
+
 
 def clean_agent_response_precise(text):
     """
@@ -1484,6 +1559,388 @@ def search_key_word_in_products(para: dict):
     
     return compact_text
 
+async def cali_product_dict(product_dict,messages,_call_openai_api,context_path):
+#     cali_messages = messages.copy()#构建一个私有的上下文，这些操作不影响主智能体的上下文
+#     try:
+#         merged_products = [dict(product, product_plan=plan['product_plan'],user_budget = plan['user_budget']) for plan in product_dict for product in plan['product']]
+#         validation_results = check_product_plan_simple(merged_products)#验证可下单性
+#         save_to_json(context_path,
+#                             {"role":"assistant","content":f'''format_validation_results(validation_results)'''})
+#         import pdb;pdb.set_trace()
+#         if validation_results[0]:
+#             product_dict = enhance_product_dict(product_dict)
+#             logger.info(product_dict)
+#             logger.info(format_validation_results(validation_results))
+#             logger.info(product_dict)
+#             yield {
+#                     "code": 200,
+#                     "msg": "ok",
+#                     "data":{
+#                         "reasoning":{
+#                             "role":"1",
+#                             "result": "",
+#                             "stage":"3"},
+#                         "product": product_dict
+#                         }
+#                     }
+
+#         else:
+#             cali_informaition = f'''方案存在不满足要求的地方，我需要按照提示直接在不满足条件的方案中增减商品的件数以使其符合要求，而不是直接删除不符合要求的方案，略微高于用户的预算是被允许的，过分高于用户预算是不允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。\n当客户预算充足时，尽量不要给出超过预算的方案！如果此时有某个商品未满足最低起送量，优先换成名称相同但是起送量更低的商品，或者适当降低其他满足起订量的商品的购买数目并提升本商品的购买数目。当提升商品数目必定导致明显超出预算，宁愿删除这个商品来满足预算，或者购买其他更低价格或者更低起订量的商品。\n注意，这一步不要尝试调用函数，而是直接基于已经掌握的信息去做微调。调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。注意，如果商品变动过大，方案名称需要进行修改。\n以下为不通过的原因：\n{format_validation_results(validation_results)}\n如果方案改动过大，注意需要修改方案名称，比如原先叫多样搭配方案，如果修改后只有一个商品了，就不能叫这个名字了。比如修改前是多供应商方案，修改后如果只有一家供应商了就也不能叫这个名字了。如果修改意见中出现了方案中不包含的供应商，比如，之前提出的方案中的商品理论上都是供货商x的商品，但是修改意见中却说y供货商未达到最低起送需求，此时需要考虑是否写错了商品的id，或者找错了商品的归属供货商，导致需要单独考虑那个错误商品的供货商的发货要求。\n注意，你需要使用json的格式返回一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个回答的例子：'''
+#             cali_informaition += '''我仔细检查了方案，发现方案一中A商品未到达最低起订量，并且发现方案一的金额远超用户预算，我需要进行调整，如果A很重要，我需要删除不必要的商品，以降低预算，并且提升商品A的数目使其达到发货需求，如果A不重要，我不需要商品A，并删去其他不重要的商品以满足客户预算。<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_without_plan:num<|tool_call_argument_begin|>{"content":"方案的json"}<|tool_call_end|><|tool_calls_section_end|>。\n接下来我将进行方案的调整，我需要注意可发货性的同时，注意尽可能不超过用户的预算！除非预算太低导致任何商品都不能发货。如果你发现多次调整方案都无法给出满足发货条件的方案，请直接粗暴的将可发货性作为首要考虑条件，将不满足要求的商品数目直接加到满足商品发货条件与供货商的发货要求！调整后不要改变方案的数目！
+            
+# 最高原则：
+# 1. 如果方案中有多个商品，且方案总金额超出预算，可以直接删除其中一种不重要的商品来降低预算消耗。比如：蒙牛纯牛奶花了300元，今典纯牛奶花了400元。而用户预算只有500，可以直接删除蒙牛纯牛奶和经典出牛奶其中一个。
+# 2. 如果方案中存在多个商品，且方案中有多个商品均不满足起送条件，如伊利纯牛奶订购5件，低于起送件数9，三元纯牛奶订购5件，低于起送件数9，你可以直接选择伊利纯牛奶或者经典纯牛奶其一达到9件起送数目，剩下一个商品删除。
+# 3. 如果出现类似以下情况也可以将采购量合并给少数几个品，而不是散开，导致一个都不满足发货条件：李子园甜牛奶 订购3件，低于起送件数8
+# 娃哈哈AD钙奶 订购2件，低于起送件数6
+# 卡士鲜奶 订购3件，低于起送件数7
+# 光明纯牛奶 订购2件，低于起送件数9
+# 三元纯牛奶 订购2件，低于起送件数6，
+# 此时可以根据用户的个人诉求判断如何合并，比如方案可以改为娃哈哈AD钙奶订购6件，三元纯牛奶订购6件。
+# 4，宁愿每个方案少买一些品，也不要超出客户的预算！
+# 5. 严格对齐客户需求，严格禁止推荐和客户需求的商品类型无关的商品凑数！
+# 6. 如果用户预算确实不足，则允许适当超过用户预算以满足发货需求！
+# 7. 如果多次尝试均不符合要求，可以直接把商品数目加到满足发货需求！'''
+
+#             save_to_json(context_path,{"role":"assistant","content":cali_informaition})
+#             logger.info(cali_informaition)
+#     except Exception as e:
+#         logger.warning("校准过程中出现错误")
+#         save_to_json(context_path,{"role": "assistant", "content":'json格式不正确或未按要求填写，我需要注意格式规范！'})
+
+    cali_messages = messages.copy()#构建一个私有的上下文，这些操作不影响主智能体的上下文
+    max_try = 5
+    n_try = 0
+    pass_cali = False
+    while not pass_cali:
+        n_try += 1
+        if n_try > max_try:
+            system_prompt_summary = '''经过多轮的方案调整，你发现无法给出满足发货要求的订单，请直接总结原因。注意，总结的原因需要简短、正式，你的总结将会直接反馈给用户。总结的原因中不能包含任何数据库隐私，包括任何供应商id、商品的供应商来源以及商品id的信息。以下为一个总结的例子：由于您的预算不足，无法为您制定符合要求的方案，请将预算提升到...。'''
+            cali_messages.append({"role": "assistant", "content":system_prompt_summary})
+            response = await _call_openai_api(cali_messages)
+            save_to_json(context_path,
+                             {"role":"system","content":f'''【此内容为complete_task_with_plan工具内部的微调内容】:{system_prompt_summary}'''})
+            save_to_json(context_path,
+                             {"role":"assistant","content":f'''【此内容为complete_task_with_plan工具内部的微调内容】:{response}'''})
+            yield {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{
+                                "role":"1",
+                                "result": response,
+                                "stage":"3"},
+                            "product": []
+                            }
+                        }
+        try:
+            merged_products = [dict(product, product_plan=plan['product_plan']) for plan in product_dict for product in plan['product']]
+            validation_results = validate_order_plan(merged_products)#验证可下单性
+            save_to_json(context_path,
+                             {"role":"assistant","content":f'''【此内容为complete_task_with_plan工具内部的微调内容】:{format_validation_results(validation_results)}'''})
+            if all(is_valid for is_valid, _ in validation_results.values()):
+                ###在这里要进一步验证预算是否满足
+                pass_cali = True
+                product_dict = enhance_product_dict(product_dict)
+                logger.info(product_dict)
+                logger.info(format_validation_results(validation_results))
+                logger.info(product_dict)
+                yield {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{
+                                "role":"1",
+                                "result": "",
+                                "stage":"3"},
+                            "product": product_dict
+                            }
+                        }
+                break
+            else:
+                cali_informaition = f'''方案存在不满足要求的地方，我需要按照提示直接在不满足条件的方案中增减商品的件数以使其符合要求，而不是直接删除不符合要求的方案，略微高于用户的预算是被允许的，过分高于用户预算是不允许的。如果因为最小起订量不满足，则可以删除其他次要的商品，尽量用预算满足主要商品；如果是供应商的最低发货货值不满足，可以将同类的多供应商的订单合并到一个或者少数供应商来源，使其满足发货需求。\n当客户预算充足时，尽量不要给出超过预算的方案！如果此时有某个商品未满足最低起送量，优先换成名称相同但是起送量更低的商品，或者适当降低其他满足起订量的商品的购买数目并提升本商品的购买数目。当提升商品数目必定导致明显超出预算，宁愿删除这个商品来满足预算，或者购买其他更低价格或者更低起订量的商品。\n注意，这一步不要尝试调用函数，而是直接基于已经掌握的信息去做微调。调整后的方案依然需要包含完整的商品名称、商品id、所属供应商id，购买商品件数以及费用小计。注意，如果商品变动过大，方案名称需要进行修改。\n以下为不通过的原因：\n{format_validation_results(validation_results)}\n如果方案改动过大，注意需要修改方案名称，比如原先叫多样搭配方案，如果修改后只有一个商品了，就不能叫这个名字了。比如修改前是多供应商方案，修改后如果只有一家供应商了就也不能叫这个名字了。如果修改意见中出现了方案中不包含的供应商，比如，之前提出的方案中的商品理论上都是供货商x的商品，但是修改意见中却说y供货商未达到最低起送需求，此时需要考虑是否写错了商品的id，或者找错了商品的归属供货商，导致需要单独考虑那个错误商品的供货商的发货要求。\n注意，你需要使用json的格式返回一个字典的列表，这个列表中每一个字典仅包含商品名称、商品id、商品购买数目、商品方案名称四个键值对，其中商品id为int格式，商品名称为字符串格式，购买数目为int格式，商品方案名称为字符串格式，以下是一个回答的例子：'''
+                cali_informaition += '''我仔细检查了方案，发现方案一中A商品未到达最低起订量，并且发现方案一的金额远超用户预算，我需要进行调整，如果A很重要，我需要删除不必要的商品，以降低预算，并且提升商品A的数目使其达到发货需求，如果A不重要，我不需要商品A，并删去其他不重要的商品以满足客户预算。我修改后的方案为：{"content":[{“product_plan”:商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{“product_plan”:商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]。
+    这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘了顶层的"content"键哦！\n接下来我将进行方案的调整，我需要注意可发货性的同时，注意尽可能不超过用户的预算！除非预算太低导致任何商品都不能发货。如果你发现多次调整方案都无法给出满足发货条件的方案，请直接粗暴的将可发货性作为首要考虑条件，将不满足要求的商品数目直接加到满足商品发货条件与供货商的发货要求！调整后不要改变方案的数目！
+                
+    最高原则：
+    1. 如果方案中有多个商品，且方案总金额超出预算，可以直接删除其中一种不重要的商品来降低预算消耗。比如：蒙牛纯牛奶花了300元，今典纯牛奶花了400元。而用户预算只有500，可以直接删除蒙牛纯牛奶和经典出牛奶其中一个。
+    2. 如果方案中存在多个商品，且方案中有多个商品均不满足起送条件，如伊利纯牛奶订购5件，低于起送件数9，三元纯牛奶订购5件，低于起送件数9，你可以直接选择伊利纯牛奶或者经典纯牛奶其一达到9件起送数目，剩下一个商品删除。
+    3. 如果出现类似以下情况也可以将采购量合并给少数几个品，而不是散开，导致一个都不满足发货条件：李子园甜牛奶 订购3件，低于起送件数8
+    娃哈哈AD钙奶 订购2件，低于起送件数6
+    卡士鲜奶 订购3件，低于起送件数7
+    光明纯牛奶 订购2件，低于起送件数9
+    三元纯牛奶 订购2件，低于起送件数6，
+    此时可以根据用户的个人诉求判断如何合并，比如方案可以改为娃哈哈AD钙奶订购6件，三元纯牛奶订购6件。
+    4，宁愿每个方案少买一些品，也不要超出客户的预算！
+    5. 严格对齐客户需求，严格禁止推荐和客户需求的商品类型无关的商品凑数！
+    6. 如果用户预算确实不足，则允许适当超过用户预算以满足发货需求！
+    7. 如果多次尝试均不符合要求，可以直接把商品数目加到满足发货需求！'''
+
+                cali_messages.append({"role": "assistant", "content":cali_informaition})
+                logger.info(cali_informaition)
+                response = await _call_openai_api(cali_messages)
+                product_dict = extract_json_simple(response)["content"]
+                product_dict = enhance_product_dict(product_dict)
+                cali_messages.append({"role":"assistant","content":format_product_plan_markdown(product_dict)})
+
+                save_to_json(context_path,
+                             {"role":"assistant","content":cali_informaition})
+                save_to_json(
+                            context_path,
+                            {"role": "assistant", "content": f'''【此内容为complete_task_with_plan工具内部的微调内容】:{{"content":{product_dict}}}'''}
+                        )
+
+                assert validate_product_structure(product_dict)#确保提取出来的json格式正确
+                
+                yield {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{
+                                "role":"1",
+                                "result": "检验到商家最低发货量或者商品起订数目未被满足，正在将信息反馈给智能体。",
+                                "stage":"1"},
+                            "product": []
+                            }
+                        }
+        except Exception as e:
+            logger.warning("校准过程中出现错误")
+            cali_messages.append({"role": "assistant", "content":'json格式不正确或未按要求填写，我需要注意格式规范！'})
+            response = await _call_openai_api(cali_messages)
+            product_dict = extract_json_simple(response)["content"]
+            cali_messages.append({"role":"assistant","content":response})
+            save_to_json(context_path,
+                             {"role":"assistant","content":f'''【此内容为complete_task_with_plan工具内部的微调内容】:json格式不正确或未按要求填写，我需要注意格式规范！'''})
+            save_to_json(context_path,
+                             {"role":"assistant","content":f'''【此内容为complete_task_with_plan工具内部的微调内容】:{"content":{product_dict}}'''})
+
+
+            
+
+
+def complete_task_without_plan(para: dict):
+    assert "content" in para.keys()
+    response = para['content']
+    return response
+    
+async def complete_task_with_plan(para: dict,messages:List,_call_openai_api,context_path):
+    assert "content" in para.keys()
+    try:
+        json_data = extract_json_simple(para['content'])
+    except:
+        json_data = para['content']
+    assert validate_product_structure(json_data)
+    
+    #验证方案是否可以下单
+    async for calibration_result in cali_product_dict(json_data,messages,_call_openai_api,context_path):
+        yield calibration_result
+    
+# 更简洁的版本，如果你不需要DataFrame
+def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
+    """
+    简化版本的检查函数，只返回bool和字符串
+    按供货商汇总问题，避免重复显示
+    """
+    from collections import defaultdict
+    product_data = pd.read_csv(CONFIG["database_path"])
+    # 将方案JSON转换为DataFrame以便处理
+    plan_df = pd.DataFrame(plan_json)
+    plans = plan_df['product_plan'].unique()
+    
+    overall_passed = True
+    result_str = "方案检查结果:\n\n"
+    
+    for plan_name in plans:
+        plan_products = plan_df[plan_df['product_plan'] == plan_name]
+        plan_budget = plan_products.iloc[0]['user_budget']
+        
+        plan_total_cost = 0
+        
+        # 用于统计的数据结构
+        supplier_stats = defaultdict(lambda: {
+            'total_value': 0,  # 当前总货值
+            'min_value': None,  # 最小发货货值
+            'products': [],  # 涉及的商品列表
+            'product_names': []  # 商品名称列表
+        })
+        
+        quantity_issues = []  # 起送件数问题
+        missing_products = []  # 不存在的商品
+        other_issues = []  # 其他问题
+        
+        for _, plan_row in plan_products.iterrows():
+            product_id = plan_row['product_id']
+            product_qty = plan_row['product_qty']
+            product_cost = plan_row['product_cost']
+            
+            # 查找商品信息
+            product_info = product_data[product_data['商品id'] == product_id]
+            
+            if product_info.empty:
+                missing_products.append({
+                    'id': product_id,
+                    'name': f"ID:{product_id}"
+                })
+                continue
+            
+            product_info = product_info.iloc[0]
+            product_name = product_info['商品名称']
+            supplier_id = product_info['供货商ID']
+            min_value = product_info['供货商最小发货货值']
+            min_qty = product_info['起送件数']
+            
+            item_total = product_qty * product_cost
+            plan_total_cost += item_total
+            
+            # 统计供应商信息
+            if supplier_id not in supplier_stats:
+                supplier_stats[supplier_id]['min_value'] = min_value
+            
+            supplier_stats[supplier_id]['total_value'] += item_total
+            supplier_stats[supplier_id]['products'].append({
+                'id': product_id,
+                'name': product_name,
+                'value': item_total,
+                'qty': product_qty
+            })
+            supplier_stats[supplier_id]['product_names'].append(product_name)
+            
+            # 检查起送件数
+            if product_qty < min_qty:
+                quantity_issues.append({
+                    'id': product_id,
+                    'name': product_name,
+                    'current': product_qty,
+                    'required': min_qty,
+                    'short': min_qty - product_qty
+                })
+        
+        # 检查预算
+        budget_status = "通过"
+        budget_short = 0
+        if plan_total_cost > plan_budget:
+            budget_short = plan_total_cost - plan_budget
+            budget_status = f"超出预算{budget_short}元"
+            overall_passed = False
+        
+        # 检查供应商最小货值，汇总问题
+        supplier_issues = []
+        for supplier_id, stats in supplier_stats.items():
+            if stats['total_value'] < stats['min_value']:
+                short_value = stats['min_value'] - stats['total_value']
+                avg_short = short_value / len(stats['products'])
+                
+                # 找出这个供应商中货值最低的几个商品
+                low_value_products = sorted(stats['products'], key=lambda x: x['value'])[:3]
+                
+                supplier_issues.append({
+                    'supplier_id': supplier_id,
+                    'current_value': stats['total_value'],
+                    'min_value': stats['min_value'],
+                    'short_value': short_value,
+                    'product_count': len(stats['products']),
+                    'avg_short': avg_short,
+                    'product_names': stats['product_names'],
+                    'low_value_products': low_value_products
+                })
+        
+        # 生成当前方案的结果字符串
+        result_str += f"方案: {plan_name}\n"
+        result_str += "=" * 60 + "\n"
+        result_str += f"预算: {plan_budget}元\n"
+        result_str += f"总费用: {plan_total_cost}元\n"
+        result_str += f"预算状态: {budget_status}\n\n"
+        
+        # 显示不存在的商品
+        if missing_products:
+            result_str += "⚠️ 不存在的商品:\n"
+            for item in missing_products[:5]:  # 最多显示5个
+                result_str += f"  - {item['name']} (ID:{item['id']})\n"
+            if len(missing_products) > 5:
+                result_str += f"  ... 等{len(missing_products)}个商品不存在\n"
+            result_str += "\n"
+            overall_passed = False
+        
+        # 显示供应商货值问题汇总
+        if supplier_issues:
+            result_str += "🚫 供货商最小货值问题:\n"
+            for issue in supplier_issues:
+                result_str += f"  供货商 {issue['supplier_id']}:\n"
+                result_str += f"    • 当前货值: {issue['current_value']}元\n"
+                result_str += f"    • 要求货值: {issue['min_value']}元\n"
+                result_str += f"    • 还差货值: {issue['short_value']}元\n"
+                result_str += f"    • 涉及{issue['product_count']}个商品\n"
+                result_str += f"    • 建议: 平均每个商品需增加{issue['avg_short']:.1f}元货值\n"
+                
+                # 显示货值最低的3个商品
+                if issue['low_value_products']:
+                    result_str += f"    • 货值较低的商品: "
+                    low_names = [p['name'] for p in issue['low_value_products'][:3]]
+                    result_str += f"{'、'.join(low_names)}"
+                    if len(issue['product_names']) > 3:
+                        result_str += f" 等{issue['product_count']}个商品"
+                    result_str += "\n"
+                result_str += "\n"
+            
+            overall_passed = False
+        
+        # 显示起送件数问题
+        if quantity_issues:
+            result_str += "📦 商品起送件数问题:\n"
+            
+            # 按缺少数量排序
+            quantity_issues.sort(key=lambda x: x['short'], reverse=True)
+            
+            for issue in quantity_issues[:5]:  # 最多显示5个
+                result_str += f"  - {issue['name']}: "
+                result_str += f"购买{issue['current']}件，要求{issue['required']}件，还差{issue['short']}件\n"
+            
+            if len(quantity_issues) > 5:
+                result_str += f"  ... 等{len(quantity_issues)}个商品起送量不足\n"
+            
+            result_str += "\n"
+            overall_passed = False
+        
+        # 显示问题统计
+        has_issues = (
+            len(missing_products) > 0 or 
+            len(supplier_issues) > 0 or 
+            len(quantity_issues) > 0 or 
+            budget_status != "通过"
+        )
+        
+        if has_issues:
+            result_str += "📊 问题统计:\n"
+            if len(missing_products) > 0:
+                result_str += f"  • 不存在的商品: {len(missing_products)}个\n"
+            if len(supplier_issues) > 0:
+                result_str += f"  • 供货商货值不足: {len(supplier_issues)}个供货商\n"
+            if len(quantity_issues) > 0:
+                result_str += f"  • 起送量不足的商品: {len(quantity_issues)}个\n"
+            if budget_short > 0:
+                result_str += f"  • 预算超出: {budget_short}元\n"
+            result_str += "\n"
+        
+        # 方案总结
+        if not has_issues:
+            result_str += "✅ 方案通过所有检查\n"
+        else:
+            result_str += "❌ 方案未通过检查\n"
+        
+        result_str += "=" * 60 + "\n\n"
+    
+    # 总体总结
+    result_str += "📈 总体总结:\n"
+    if overall_passed:
+        result_str += "🎉 恭喜！所有方案都通过检查，可以执行。\n"
+    else:
+        result_str += "⚠️ 注意：有方案未通过检查，请根据上述问题进行调整。\n"
+        result_str += "建议：\n"
+        result_str += "  1. 对于供货商货值不足，可以考虑增加商品数量或更换单价更高的商品\n"
+        result_str += "  2. 对于起送量不足，可以增加商品购买数量\n"
+        result_str += "  3. 对于预算超支，可以考虑减少商品数量或更换更经济的商品\n"
+    
+    return overall_passed, result_str
 
 
 def validate_order_plan(product_dict: List[Dict[str, Any]]) -> Dict[str, Tuple[bool, List[str]]]:
@@ -1499,7 +1956,7 @@ def validate_order_plan(product_dict: List[Dict[str, Any]]) -> Dict[str, Tuple[b
     product_data = pd.read_csv(CONFIG["database_path"])
     # 创建商品ID到商品信息的映射
     product_info = product_data.set_index('商品id')
-    
+
     # 按方案分组
     plans = defaultdict(list)
     for item in product_dict:
