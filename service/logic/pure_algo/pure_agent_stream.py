@@ -584,7 +584,7 @@ class OpenAIAgent_HQ:
                                 "reasoning":{
                                     "role":"1",
                                     "result": json_data["content"],
-                                    "stage":"1"},
+                                    "stage":"3"},
                                 "product": []
                                 }
                             })
@@ -652,6 +652,7 @@ class OpenAIAgent_HQ:
                                 save_dict={"role": "system", "content": self.system_prompt_enforce_summary})
                             messages = read_json(context_path)
                             response = await self._call_openai_api(messages)
+                            save_to_json(context_path,{"role":"assistant","content":response})
                             yield json.dumps({
                                             "code": 200,
                                             "msg": "ok",
@@ -667,6 +668,7 @@ class OpenAIAgent_HQ:
                         else:
                             messages = read_json(context_path)
                             response = await self._call_openai_api(messages)
+                            save_to_json(context_path,{"role":"assistant","content":response})
                             
                             try:
                                 if "complete_task_with_order" in response:
@@ -677,6 +679,11 @@ class OpenAIAgent_HQ:
                                     para = json.loads(match.group(1))
                                     async for json_data in complete_task_with_order(para,messages,self._call_openai_api,context_path,True):
                                         yield json.dumps(json_data)
+                                        if json_data["data"]["reasoning"]["stage"] == "3":
+                                            break
+                                    if json_data["data"]["reasoning"]["stage"] == "3":
+                                            break
+
 
                                 if "complete_task_and_directly_tell" in response:
                                     pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
