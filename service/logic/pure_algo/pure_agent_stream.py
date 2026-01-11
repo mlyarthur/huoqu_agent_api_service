@@ -605,7 +605,7 @@ class OpenAIAgent_HQ:
                                 "reasoning":{
                                     "role":"1",
                                     "result": json_data["content"],
-                                    "stage":"3"},
+                                    "stage":"4"},
                                 "product": []
                                 }
                             })
@@ -681,7 +681,7 @@ class OpenAIAgent_HQ:
                                             "data":{
                                                 "reasoning":{"role":"1",
                                                             "result":response,
-                                                            "stage":"3"},
+                                                            "stage":"4"},
                                                 "product": []
                                                 }
                                             })
