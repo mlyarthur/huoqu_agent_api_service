@@ -513,6 +513,7 @@ class OpenAIAgent_HQ:
             调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_order工具返回的方案中，方案名称不允许携带有任何供应商的信息！
             用户需要购买牛奶结果推荐灯具等无关的商品凑数！
             调用complete_task_and_directly_tell工具时不得告知用户任何数据库的隐私信息，包括商品id、供货商id、分类id等信息，不得透露任何供应商来源信息。
+            除调用工具输入参数外，思考过程中不得使用json格式的文本，不得直接输出列表样式的文本！需要用自然的语言思考！
 
             容易被忽略的问题：
             1. 对于需要生成订单的方案，方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。比如用户预算1000元，不能给2000元的方案，不能超过预算太多；用户预算10000元，不能只给1000元的方案，而是要尽可能用完预算。
@@ -536,17 +537,19 @@ class OpenAIAgent_HQ:
                                      save_dict={"role": "assistant", "content": response})
                         messages = read_json(context_path)
                         logger.info(response)
-
-                        yield {
-                                "code": 200,
-                                "msg": "ok",
-                                "data":{
-                                    "reasoning":{"role":"1",
-                                                "result": clean_agent_response_precise(response),
-                                                "stage":"1"},
-                                    "product": []
+                        if "function" not in response and has_json_structure_basic(response):
+                            logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
+                        else:
+                            yield {
+                                    "code": 200,
+                                    "msg": "ok",
+                                    "data":{
+                                        "reasoning":{"role":"1",
+                                                    "result": clean_agent_response_precise(response),
+                                                    "stage":"1"},
+                                        "product": []
+                                        }
                                     }
-                                }
 
                         
                     break
@@ -560,6 +563,7 @@ class OpenAIAgent_HQ:
     不得以供应商作为划分方案的依据，比如客户需要牛肉面，你不能给出类似“我按照不同供应商来源给客户组织了三种不同的方案”这样的方案，而是要以及商品的种类、功能、接受度进行方案的制定。
     在用户预算充足的情况下（即可以通过合理安排订单防止超出最高预算，并且满足供货商最小发货货值以及商品的起订量的时候），给出的方案仍然超出用户的预算！
     调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_order工具返回的方案中，方案名称不允许携带有任何供应商的信息！
+    除调用工具输入参数外，思考过程中不得使用json格式的文本，不得直接输出列表样式的文本！需要用自然的语言思考！
     
     容易被忽略的问题：
     1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。
@@ -577,17 +581,21 @@ class OpenAIAgent_HQ:
             save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": response})
             messages = read_json(context_path)
-            logger.info(response)
-            yield {
-                    "code": 200,
-                    "msg": "ok",
-                    "data":{
-                        "reasoning":{"role":"1",
-                                    "result": clean_agent_response_precise(response),
-                                    "stage":"1"},
-                        "product": []
+            
+            if "function" not in response and has_json_structure_basic(response):
+                logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
+            else:
+                logger.info(response)
+                yield {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{"role":"1",
+                                        "result": clean_agent_response_precise(response),
+                                        "stage":"1"},
+                            "product": []
+                            }
                         }
-                    }
             
     
     async def multi_chat(self, user_input: str, context_path:str,max_round=5) -> str:
@@ -663,8 +671,6 @@ class OpenAIAgent_HQ:
                     break
 
                 if round == max_round - 1:
-                    save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": self.system_prompt_round_out})
                     n_try = 0
                     n_try_max = 5
                     while n_try <= n_try_max:
@@ -688,6 +694,8 @@ class OpenAIAgent_HQ:
                             logger.warning("超限阶段总结出现错误，请稍后重试")
                             break
                         else:
+                            save_to_json(json_path=context_path,
+                                save_dict={"role": "system", "content": self.system_prompt_round_out})
                             messages = read_json(context_path)
                             response = await self._call_openai_api(messages)
                             save_to_json(context_path,{"role":"assistant","content":response})
@@ -711,7 +719,8 @@ class OpenAIAgent_HQ:
                                     pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                                     match = re.search(pattern, response.strip(), re.DOTALL)
                                     para = json.loads(match.group(1))
-                                    response,product = complete_task_and_directly_tell(para)
+                                    response,product = complete_task_and_directly_tell(para,context_path)
+                                    
                                     logger.info(para)
                                     if len(product) == 0:
                                         yield json.dumps({
@@ -2187,3 +2196,30 @@ def get_error_info(e: Exception) -> dict:
         "message": error_msg,
         "traceback": traceback.format_exc() if os.getenv("DEBUG") else None
     }
+
+def has_json_structure_basic(text: str) -> bool:
+    """
+    快速检查字符串是否可能包含JSON结构
+    """
+    text = text.strip()
+    
+    # 特征1: 以 { 开头，以 } 结尾（对象）
+    if text.startswith('{') and text.endswith('}'):
+        return True
+    
+    # 特征2: 以 [ 开头，以 ] 结尾（数组）
+    if text.startswith('[') and text.endswith(']'):
+        return True
+    
+    # 特征3: 包含典型的JSON结构
+    patterns = [
+        r'"[^"]*"\s*:\s*[^,}\]]+',  # 键值对: "key": value
+        r'\{[^{}]*"[^"]*"\s*:\s*[^,}]*[},]',  # 简单对象
+        r'\[[^\[\]]*\{[^}]*\}[^\[\]]*\]',  # 数组包含对象
+    ]
+    
+    for pattern in patterns:
+        if re.search(pattern, text, re.DOTALL):
+            return True
+    
+    return False

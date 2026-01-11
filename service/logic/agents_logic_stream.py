@@ -323,8 +323,8 @@ async def main():
     role_list = []
     #1236019可以用来研究一下方案格式的问题
     async for result in huoqu_generate_products_agent(
-        salesman_id="1236042",
-        keyword="直接给我方案"
+        salesman_id="1236068",
+        keyword="我需要你把预算用完"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")
