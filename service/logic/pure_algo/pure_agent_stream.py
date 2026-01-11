@@ -36,7 +36,8 @@ class OpenAIAgent_HQ:
         self.api_key = api_key
         self.model = model
         self.function_map = {"find_products_in_second_category":find_products_in_second_category,
-                    "search_key_word_in_products":search_key_word_in_products}
+                    "search_key_word_in_products":search_key_word_in_products,
+                    "search_event":search_event}
         
         # 初始化OpenAI客户端[8](@ref)
         self.client = AsyncOpenAI(
@@ -61,15 +62,22 @@ class OpenAIAgent_HQ:
         工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"康师傅", "category_ids":[]}<|tool_call_end|><|tool_calls_section_end|>)''')
         self.add_tool("complete_task_and_directly_tell", complete_task_and_directly_tell, '''这是一个结束任务的函数，调用这个函数的两种情形：
         （1）目前无法整理出切实可行的方案，需要使用此工具告知用户情况；
-        （2）需要返回给用户的并不是一个订单方案，而是一些文本内容。比如用户询问商品有哪些，这个时候就可以调用改函数直接把需要告知用户的文本提交给用户。
-        该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个具体需要告知用户的内容的字符串，返回用户的内容不得包含任何商品id、供应商相关信息。以下为调用示例：
+        （2）需要返回给用户的并不是一个订单方案，而是一些文本内容。比如用户询问商品有哪些，这个时候就可以调用改函数直接把需要告知用户的文本提交给用户，并将商品id放入。
+        该工具需要的关键参数为一个包含"content"和"product_id"为键的字典，"content"的值对应的为一个具体需要告知用户的内容的字符串，改字符串的内容不得包含任何商品id、供应商相关信息，"product_id"的值为一个商品id列表，用于放置需要返回给用户进行参考的商品，商品id元素的数据类型为int，当不需要返回商品信息，只是单纯的告知用户内容的时候，"product_id"对应的列表为空即可。以下为调用示例：
         历史上下文：经过多次努力，仍然无法给出解决方案
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"对不起，经过查询数据库，...（告知无法给出方案的原因）"}<|tool_call_end|><|tool_calls_section_end|>
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"对不起，经过查询数据库，...（告知无法给出方案的原因）","product_id":[]}<|tool_call_end|><|tool_calls_section_end|>
         历史上下文：用户询问数据库隐私信息，或者提出一些不符合社会主义核心价值观的诉求。此时需要调用该工具婉拒客户的请求。
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"对不起，...（婉拒客户）"}<|tool_call_end|><|tool_calls_section_end|>)''')
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"对不起，...（婉拒客户）","product_id":[]}<|tool_call_end|><|tool_calls_section_end|>)
+        历史上下文：用户询问数据库中是否有类似于可口可乐一类的产品。
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"经过查询，本平台拥有以下类似于可口可乐的产品，比如：......","product_id":[类似产品的id（不能超过10个）]}<|tool_call_end|><|tool_calls_section_end|>)''')
+        
         self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个具体方案的json格式数据。json文件的格式要求为：[{“product_plan”:商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{“product_plan”:商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键哦！以下为调用示例：
         历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
         工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json"}<|tool_call_end|><|tool_calls_section_end|>''')
+        self.add_tool("search_event", search_event, '''这是一个业务员所处位置即将发生的重大事件的查询器，可以为你提取周边即将发生的重大事件信息，以辅助你进行决策。比如，周边即将举办音乐节，那么矿泉水的需求量就会很大，这个信息可以在必要的节点帮助你决策。以下为调用示例：
+        历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"业务员想知道附近的重大事件"}<|tool_call_end|><|tool_calls_section_end|>''')
+
 
         product_data = pd.read_csv(CONFIG["database_path"])
         all_second_category_ids = product_data["二级分类ID"].tolist()
@@ -104,7 +112,8 @@ class OpenAIAgent_HQ:
         （1）顾客需要提供商品购买的解决方案；
         （2）顾客需要对之前的方案进行修改；
         （3）其他任何可以通过商城数据库解决的购物相关问题。
-        （4）用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案组织回答
+        （4）用户询问地理位置周边可能发生的事件，可以调用数据库的重大事件工具进行解答。
+        （5）用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案组织回答
         
         文本精简要求：
         回答需要精简！除了调用函数和终止符号外，防止冗余！
@@ -358,19 +367,31 @@ class OpenAIAgent_HQ:
                     pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                     match = re.search(pattern, response.strip(), re.DOTALL)
                     para = eval(match.group(1))
-                    response = complete_task_and_directly_tell(para)
-                    logger.info(response)
+                    response,product = complete_task_and_directly_tell(para,context_path)
+                    logger.info(para)
                     tool_used = True
-                    yield {
-                                "code": 200,
-                                "msg": "ok",
-                                "data":{
-                                    "reasoning":{"role":"1",
-                                                "result":response,
-                                                "stage":"3"},
-                                    "product": []
+                    if len(product) == 0:
+                        yield {
+                                    "code": 200,
+                                    "msg": "ok",
+                                    "data":{
+                                        "reasoning":{"role":"1",
+                                                    "result":response,
+                                                    "stage":"4"},
+                                        "product": []
+                                        }
                                     }
-                                }
+                    else:
+                        yield {
+                                    "code": 200,
+                                    "msg": "ok",
+                                    "data":{
+                                        "reasoning":{"role":"1",
+                                                    "result":response,
+                                                    "stage":"4"},
+                                        "product": product
+                                        }
+                                    }
                     return  # 关键：执行后直接返回
                     
                 except Exception as e:
@@ -627,17 +648,18 @@ class OpenAIAgent_HQ:
                     # 更新 response
                     response = read_json(context_path)[-1]["content"]
                    # 在收到数据后立即检查 stage
-                    if chat_data["data"]["reasoning"]["stage"] == "3":
+                    if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
                         
                         if len(chat_data["data"]['product']) != 0:
                             try:
-                                logger.info(format_product_plan_markdown(chat_data["data"]['product']))
+                                if chat_data["data"]["reasoning"]["stage"] == "3":
+                                    logger.info(format_product_plan_markdown(chat_data["data"]['product']))
                             except:
                                 logger.warning("最终的方案似乎有格式问题")
                                 continue
                         break  # 或者 break 跳出 async for 循环
 
-                if chat_data["data"]["reasoning"]["stage"] == "3":
+                if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
                     break
 
                 if round == max_round - 1:
@@ -689,18 +711,30 @@ class OpenAIAgent_HQ:
                                     pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                                     match = re.search(pattern, response.strip(), re.DOTALL)
                                     para = json.loads(match.group(1))
-                                    response = complete_task_and_directly_tell(para)
-                                    logger.info(json_data)
-                                    yield json.dumps({
-                                                "code": 200,
-                                                "msg": "ok",
-                                                "data":{
-                                                    "reasoning":{"role":"1",
-                                                                "result":response,
-                                                                "stage":"3"},
-                                                    "product": []
-                                                    }
-                                                })
+                                    response,product = complete_task_and_directly_tell(para)
+                                    logger.info(para)
+                                    if len(product) == 0:
+                                        yield json.dumps({
+                                                    "code": 200,
+                                                    "msg": "ok",
+                                                    "data":{
+                                                        "reasoning":{"role":"1",
+                                                                    "result":response,
+                                                                    "stage":"4"},
+                                                        "product": []
+                                                        }
+                                                    })
+                                    else:
+                                        yield json.dumps({
+                                                    "code": 200,
+                                                    "msg": "ok",
+                                                    "data":{
+                                                        "reasoning":{"role":"1",
+                                                                    "result":response,
+                                                                    "stage":"4"},
+                                                        "product": product
+                                                        }
+                                                    })
                                     break
                             
 
@@ -1380,6 +1414,9 @@ def clean_agent_response_precise(text):
         cleaned = ""
     return cleaned
 
+def search_event(para:dict):
+    return "以下为附近区域热点事件：下周将会有周杰伦的演唱会在周边举办"
+
 
 # 自定义格式化函数
 def format_product_row(row):
@@ -1652,10 +1689,33 @@ async def cali_product_dict(product_dict,messages,_call_openai_api,context_path,
             
 
 
-def complete_task_and_directly_tell(para: dict):
+def complete_task_and_directly_tell(para: dict,context_path:str):
+
     assert "content" in para.keys()
+    assert "product_id" in para.keys()
+    n_max_return = 10
     response = para['content']
-    return response
+    product_id = para['product_id']
+
+    product_df = pd.read_csv(CONFIG['database_path'])
+    real_name = product_df['商品名称'].tolist()
+    real_id = product_df['商品id'].tolist()
+
+    try:
+        assert all([id in real_id for id in product_id])
+    except:
+        save_to_json(context_path,
+                     {"role":"assistant","content":f"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查"})
+        assert 1 < 0
+
+    if len(product_id) > n_max_return:
+        product_id = product_id[:n_max_return]
+        save_to_json(context_path,
+                     {"role":"assistant","content":f"由于调用complete_task_and_directly_tell时product_id参数超出允许的最大商品数目:{n_max_return}个，所以只提取前十个商品给用户：{product_id}"})
+    
+    product = [{"product_id":id,"product_name":real_name[real_id.index(id)]} for id in product_id]
+
+    return response,product
     
 async def complete_task_with_order(para: dict,messages:List,_call_openai_api,context_path,wild=False):
     assert "content" in para.keys()
