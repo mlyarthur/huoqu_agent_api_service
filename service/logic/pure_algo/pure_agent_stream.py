@@ -647,8 +647,6 @@ class OpenAIAgent_HQ:
                     n_try_max = 5
                     while n_try <= n_try_max:
                         n_try += 1
-                        messages = read_json(context_path)
-                        response = await self._call_openai_api(messages)
                         if n_try > n_try_max:
                             save_to_json(json_path=context_path,
                                 save_dict={"role": "system", "content": self.system_prompt_enforce_summary})
@@ -666,38 +664,42 @@ class OpenAIAgent_HQ:
                                             })
                             logger.warning("超限阶段总结出现错误，请稍后重试")
                             break
-                        try:
-                            if "complete_task_with_order" in response:
+                        else:
+                            messages = read_json(context_path)
+                            response = await self._call_openai_api(messages)
+                            
+                            try:
+                                if "complete_task_with_order" in response:
 
-                                pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                                match = re.search(pattern, response.strip(), re.DOTALL)
-                                assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
-                                para = json.loads(match.group(1))
-                                async for json_data in complete_task_with_order(para,messages,self._call_openai_api,context_path,True):
-                                    yield json.dumps(json_data)
+                                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                                    match = re.search(pattern, response.strip(), re.DOTALL)
+                                    assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
+                                    para = json.loads(match.group(1))
+                                    async for json_data in complete_task_with_order(para,messages,self._call_openai_api,context_path,True):
+                                        yield json.dumps(json_data)
 
-                            if "complete_task_and_directly_tell" in response:
-                                pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                                match = re.search(pattern, response.strip(), re.DOTALL)
-                                para = json.loads(match.group(1))
-                                response = complete_task_and_directly_tell(para)
-                                logger.info(json_data)
-                                yield json.dumps({
-                                            "code": 200,
-                                            "msg": "ok",
-                                            "data":{
-                                                "reasoning":{"role":"1",
-                                                            "result":response,
-                                                            "stage":"3"},
-                                                "product": []
-                                                }
-                                            })
-                                break
-                        
+                                if "complete_task_and_directly_tell" in response:
+                                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                                    match = re.search(pattern, response.strip(), re.DOTALL)
+                                    para = json.loads(match.group(1))
+                                    response = complete_task_and_directly_tell(para)
+                                    logger.info(json_data)
+                                    yield json.dumps({
+                                                "code": 200,
+                                                "msg": "ok",
+                                                "data":{
+                                                    "reasoning":{"role":"1",
+                                                                "result":response,
+                                                                "stage":"3"},
+                                                    "product": []
+                                                    }
+                                                })
+                                    break
+                            
 
-                        except:
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！"})
+                            except:
+                                save_to_json(json_path=context_path,
+                                    save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！"})
                             
                     
 
