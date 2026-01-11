@@ -287,7 +287,7 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     
     
 
-    async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=10):
+    async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=8):
         yield result
 
 
@@ -312,6 +312,7 @@ async def main():
     #我需要牛奶，预算300元，严格低于三百，直接给我三种方案
     #我需要三个牛奶购买的方案。第一个方案预算300，只买鲜牛奶；第二个方案预算400，只买酸奶；第三个方案预算1000，酸奶和鲜牛奶都要
     #我需要方便面和碳酸饮料，预算400元，面向学生，至少三个方案
+    #我看到小店有康师傅矿泉水，2元一瓶，有没有更划算的单品
     """主函数，自动遍历所有 yield"""
     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
@@ -319,9 +320,10 @@ async def main():
     stage_list = []
     response_list = []
     role_list = []
+    #1236019可以用来研究一下方案格式的问题
     async for result in huoqu_generate_products_agent(
-        salesman_id="1234993",
-        keyword="我想把预算降低到1000元"
+        salesman_id="1236023",
+        keyword="数据库中有哪些1000元以下的碳酸饮料"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")
