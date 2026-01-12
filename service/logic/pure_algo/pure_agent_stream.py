@@ -64,7 +64,7 @@ class OpenAIAgent_HQ:
         （1）目前无法整理出切实可行的方案，需要使用此工具告知用户情况；
         （2）需要返回给用户的并不是一个订单方案，而是一些文本内容。比如用户询问商品有哪些，这个时候就可以调用改函数直接把需要告知用户的文本提交给用户，并将商品id放入。
         该工具需要的关键参数为一个包含"content"和"product_id"为键的字典，"content"的值对应的为一个具体需要告知用户的内容的字符串，以用户可能进一步关心的三个问题作为结束。需要保证其为markdown格式，该字符串的内容不得包含任何商品id、供应商相关信息，"product_id"的值为一个商品id列表，用于放置需要返回给用户进行参考的商品，商品id元素的数据类型为int，当不需要返回商品信息，只是单纯的告知用户内容的时候，"product_id"对应的列表为空即可。用户可能关心的问题请从客户接下来可能提问的角度去写，主体为客户，询问的对象为你，不要从你的角度写。
-        非常注意：如果用户需要生成订单方案，不得调用此工具！当调用complete_task_with_order方案无多次失败时，只能使用此工具告知用户原因，并要求用户调整方案需求或者预算！              
+        非常注意：如果用户需要生成订单方案，不得调用此工具！当调用complete_task_with_order方案无多次失败时，只能使用此工具告知用户原因，并要求用户调整方案需求或者预算！ 注意，除了后续建议下的您可能进一步关心的问题需要分点描述，其它的任何内容，比如**查询结果** 下的任何内容，不得分点描述，需要简单明了直接说明白，因为程序会以1，2，3的分点去提取扩展的问题，否则就会导致格式重复，提取错误！        
         以下为调用示例：
         历史上下文：经过多次努力，仍然无法给出解决方案
         工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
@@ -231,7 +231,8 @@ class OpenAIAgent_HQ:
         注意，此阶段形成方案是最大的优先级！哪怕不严格满足用户的需求！返回任何已经被检验可以返回的方案或者结论！
         注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。'''
         self.system_prompt_enforce_summary = '''你已经消耗完所有的探索步数，但并未形成有效结果，请总结并告知客户原因，比如，预算难以同时满足供货商发货需求和商品起送量。
-        注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。'''
+        注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。
+        你在这里需要直接将原因说出来即可，不用调用任何工具，你所说的话将会原模原样呈现给用户。'''
         
     
     def add_tool(self, tool_name: str, tool_function: callable, description: str):
@@ -700,6 +701,7 @@ class OpenAIAgent_HQ:
                             messages = read_json(context_path)
                             response = await self._call_openai_api(messages)
                             save_to_json(context_path,{"role":"assistant","content":response})
+                            logger.info(response)
                             yield json.dumps({
                                             "code": 200,
                                             "msg": "ok",
