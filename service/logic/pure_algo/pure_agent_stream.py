@@ -63,7 +63,7 @@ class OpenAIAgent_HQ:
         self.add_tool("complete_task_and_directly_tell", complete_task_and_directly_tell, '''这是一个结束任务的函数，调用这个函数的两种情形：
         （1）目前无法整理出切实可行的方案，需要使用此工具告知用户情况；
         （2）需要返回给用户的并不是一个订单方案，而是一些文本内容。比如用户询问商品有哪些，这个时候就可以调用改函数直接把需要告知用户的文本提交给用户，并将商品id放入。
-        该工具需要的关键参数为一个包含"content"和"product_id"为键的字典，"content"的值对应的为一个具体需要告知用户的内容的字符串，以用户可能进一步关心的三个问题作为结束。需要保证其为markdown格式，该字符串的内容不得包含任何商品id、供应商相关信息，"product_id"的值为一个商品id列表，用于放置需要返回给用户进行参考的商品，商品id元素的数据类型为int，当不需要返回商品信息，只是单纯的告知用户内容的时候，"product_id"对应的列表为空即可。
+        该工具需要的关键参数为一个包含"content"和"product_id"为键的字典，"content"的值对应的为一个具体需要告知用户的内容的字符串，以用户可能进一步关心的三个问题作为结束。需要保证其为markdown格式，该字符串的内容不得包含任何商品id、供应商相关信息，"product_id"的值为一个商品id列表，用于放置需要返回给用户进行参考的商品，商品id元素的数据类型为int，当不需要返回商品信息，只是单纯的告知用户内容的时候，"product_id"对应的列表为空即可。用户可能关心的问题请从客户接下来可能提问的角度去写，主体为客户，询问的对象为你，不要从你的角度写。
         非常注意：如果用户需要生成订单方案，不得调用此工具！当调用complete_task_with_order方案无多次失败时，只能使用此工具告知用户原因，并要求用户调整方案需求或者预算！              
         以下为调用示例：
         历史上下文：经过多次努力，仍然无法给出解决方案
@@ -72,7 +72,7 @@ class OpenAIAgent_HQ:
 
 **后续建议**  
 您可能进一步关心的问题：  
-1. ...  
+1. 我需要你为我查看有没有备用方案
 2. ...","product_id":[]}<|tool_call_end|><|tool_calls_section_end|>
         历史上下文：用户询问数据库隐私信息，或者提出一些不符合社会主义核心价值观的诉求。此时需要调用该工具婉拒客户的请求。
         工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
@@ -88,11 +88,12 @@ class OpenAIAgent_HQ:
 
 **后续建议**  
 您可能进一步关心的问题：  
-1. ...  
+1. 我需要你替换更具性价比的方案   
 2. ...","product_id":[类似产品的id（不能超过10个）]}<|tool_call_end|><|tool_calls_section_end|>)''')
-        self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。json文件的格式要求为：[{“product_plan”:商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{“product_plan”:商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！以下为调用示例：
+        self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"、"introduction"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。"introduction"为方案的开头索引，2-3句话即可，可以总结所有方案，也可以解释为什么使用当下方案，比如出于商品多样化考虑，比如因为某件商品搜索不到，所以处于替代考虑。json文件的格式要求为：[{“product_plan”:商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{“product_plan”:商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！"question"中用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。注意，如果方案经过多轮调整才得到，并且并不符合用户最初的需求，那么"introduction"里要说明原因，比如客户要求三个方案，结果你就给了一个方案，你要解释为什么。
+以下为调用示例：
         历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","question":三个用户可能关心的额外的问题的列表}<|tool_call_end|><|tool_calls_section_end|>''')
+        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|><|tool_calls_section_end|>''')
         self.add_tool("search_event", search_event, '''这是一个业务员所处位置即将发生的重大事件的查询器，可以为你提取周边即将发生的重大事件信息，以辅助你进行决策。比如，周边即将举办音乐节，那么矿泉水的需求量就会很大，这个信息可以在必要的节点帮助你决策。以下为调用示例：
         历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
         工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"业务员想知道附近的重大事件"}<|tool_call_end|><|tool_calls_section_end|>''')
@@ -145,7 +146,7 @@ class OpenAIAgent_HQ:
         
         注意！任何商品信息均要来自数据库！不能回答任何非数据库检索到的/你自己编造/来源于常识的商品信息！
         
-        最高注意事项！最高注意事项！最高注意事项！注意！对于购物方案相关的问题，一定要询问用户，让其至少给出需求的商品类型、预算以及受众人群。
+        最高注意事项！最高注意事项！最高注意事项！注意！对于购物方案相关的问题，一定要询问用户，让其至少给出需求的商品类型、预算以及受众人群。如果历史对话中显示用户已经在近期给出此类信息了，并且和上一个问题之间有连续性，则不要重复询问了！
         
         特殊情况：
         用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案2组织回答。
@@ -207,6 +208,9 @@ class OpenAIAgent_HQ:
     （4） 不要反问！除非用户询问了非法问题，否则直接调用相关工具完成相关的诉求！
     （5） 如果用户询问数据库的隐私信息，包括商品id和供应商的任何信息，请直接调用complete_task_and_directly_tell工具婉拒！
     （6） 非常重要！预算是要消费的！需要尽可能花完用户的预算！
+    2.非常重要！非常重要！非常重要！如果用户询问的商品无法在数据库中检索到，则立刻调用complete_task_and_directly_tell工具告诉用户这个信息！并询问用户是否需要进行调整！
+    3. complete_task_and_directly_tell和complete_task_with_order中的用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。
+    4. 如果用户需要多种类型商品，那么制定的方案中尽可能要同时包含多种类型商品！
 
     工具调用规范：
     调用complete_task_with_order工具的时候，注意每个方案需要满足商品的起送量和商家的最小发货货值！否则无法发货！选品的时候也要考虑用户预算！
@@ -228,49 +232,7 @@ class OpenAIAgent_HQ:
         注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。'''
         self.system_prompt_enforce_summary = '''你已经消耗完所有的探索步数，但并未形成有效结果，请总结并告知客户原因，比如，预算难以同时满足供货商发货需求和商品起送量。
         注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。'''
-        self.system_prompt_enforce_reflection = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。如果可以形成方案，请使用complete_task_with_order工具，若你感觉无法给出有效的回答，请使用complete_task_and_directly_tell工具告知用户。
-        供货商组合策略：
-        1. 每一个商品都有一个所属的供货商、最低发货数目以及这个供货商的最小发货货值，你在形成方案的时候需要注意，需要尽可能组合多个合适的供货商旗下的产品，同时需要达到每个供货商的最小供货需求以及商品的最少发货件数的需求才能发货。
-        2. 如果客户的需求需要来自多个供货商的货物，你需要凑齐多个供货商的最小发货需求以及每个商品的最少发货件数，同时尽可能满足客户的需求。
-        3. 分两种情况处理： 
-        （1）如果所有的供货商的最小发货需求以及商品的起订量和客户的需求之间存在矛盾：
-        一定要优先满足供货商最低进货需求，否则不可以发货！可以不一定严格满足客户的预算的方案，让客户进行参考。注意，在尽可能接近用户预算的情况下给出方案！不要用户预算200元，结果给出400元的方案，此时满足最低发货要求，且最接近用户预算就可以！注意检查数值，一定不要给一个错误的，不满足要求的方案，如：供货商的要求是最低200元发货，但是构建了一个150元的方案，硬说这个方案满足进货商的要求。
-        （2）如果供货商的最小发货需求以及商品的起订量和客户的预算之间不存在矛盾：
-        直接给出满足客户需求且满足供货商需求和商品的起订量的2-3个方案。需要看情况组合一个或者多个供应商的购买方案，并把每个供货商的购买方案完整的制定出来（包含商品、数量、总金额），保证商品和供货商的多样性，既满足所有供应商的最小发货要求以及商品的最低发货件数，又满足客户预算，注意，这个方案中每个供货商的下单金额加起来要把客户预算要尽可能花完。除非选一家就可以有足够强的商品多样性，否则选多家供货商的商品共同形成方案。
-        4.一站式购物不是必须要有，需要谨慎处理，不要强行把不属于该供货商的商品放到该供货商的归属下。
-        严格遵守：
-        1.所有方案中的商品一定要是调用工具从数据库中检索到的商品，不得生成数据库中没有的商品。
-        2.思考或者总结过程中必须以商品名称的全名进行叙述，不要改变数据库检索到的商品名称。
-        3.如果有你还没有来得及去检索的商品，不要编造其商品名称和id，并不要编造价格，因为所有的价格都必须要严格来自于我们的数据库。你可以建议用户进一步查询，而不是给一个编造的结果。
-        4.重要：无论什么方案，需要尽可能花完客户的预算！不要让客户自己去补商品达到预算，你的方案需要一步到位符合要求。
-        5.注意！提出的方案一定要满足最小发货金额和商品的起订量！
-        6.当用户预算和供货商起送金额不矛盾的时候，无论什么方案，都要严格保障供应商的最低起送金额和商品的起订量得到保障。
-
-        严格禁止：
-        严格禁止在思考过程或者形成的方案中直接复制黏贴数据库的原始信息。你需要用自己的语言进行加工处理！
-        调用complete_task_and_directly_tell工具时不得告知用户任何数据库的隐私信息，包括商品id、供货商id、分类id等信息，不得透露任何供应商来源信息。
-
-        方案优先策略：
-        如果用户的预算不足，你可以直接增加预算，使得可以制定出满足下单要求的订单。记住！无论如何，尽可能给出一个可以实际下单的订单，哪怕用户的预算非常低！
-
-        名词解释：
-        起订量为商品最低的购买数量，不是让你只能按着这个数目购买，当预算充足的时候，实际下单数量可以远远超过这个数量。
-        最小发货货值为下单此供货商商品的最低发货货值，当预算充足的时候，实际下单货值可以远远超过这个货值。
-
-        最高优先级的注意事项：
-        保证各个商品的订购数目满足最低下单量！方案中每个供货商满足最小下单货值才能满足起送条件！如果用户预算不足或者预算变动，请调整方案使其满足商品起订量和最小下单货值，可以删除不那么重要的商品，并且提高重要的商品的订购件数满足起订量！
-        如果用户的预算不足，你可以适当增加预算，使得可以制定出满足下单要求的订单。
-        如果用户预算较高，务必把各方案加到满足客户预算！不能客户要求十万元的订单，你给出一个一千多元的方案。
-        调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_order工具返回的方案中，方案名称不允许携带有任何供应商的信息！
         
-        容易被忽略的问题：
-        1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。比如用户预算1000元，不能给2000元的方案，不能超过预算太多；用户预算10000元，不能只给1000元的方案，而是要尽可能用完预算。
-        2. 需要非常重视方案的预算！
-        3. 预算充足的时候需要尽可能用完！过分节省预算（低于预算的八成）并不是好事！
-        
-        工具调用规范：
-    调用complete_task_with_order工具的时候，注意每个方案需要满足商品的起送量和商家的最小发货货值！否则无法发货！选品的时候也要考虑用户预算！'''
-
     
     def add_tool(self, tool_name: str, tool_function: callable, description: str):
         """
@@ -487,11 +449,14 @@ class OpenAIAgent_HQ:
 
                     if tool_used:
                         # 如果有工具调用，重新生成响应
-                        interval_prompt = '''你需要浏览一遍所有之前的历史记录，根据观察之前所有的结果决定是否进入最终的总结，还是进一步探索数据库，获得更为全面的决策信息。如果决定进入最终的总结，请视情况调用complete_task_with_order或者complete_task_and_directly_tell结束对话。如果搜索到的信息中无法得出可以解决用户需求的信息，则可以尝试进行不同的工具调用方法，尝试寻找替代方案，为节约成本，寻找替代方案时，不要重复历史操作中已经进行过的完全一样的操作。注意，历史中有时候检索过多的内容只会返回少部分信息，这一点会在observation中得到提醒，你需要注意之前搜索成功的内容，再次搜索时需要避免重复搜索。
+                        interval_prompt = '''你需要浏览一遍所有之前的历史记录，根据观察之前所有的结果决定是否进入最终的总结，还是进一步探索数据库，获得更为全面的决策信息。如果决定进入最终的总结，请视情况调用complete_task_with_order或者complete_task_and_directly_tell结束对话。如果搜索到的信息中无法得出可以解决用户需求的信息，则可以尝试进行不同的工具调用方法，尝试寻找替代方案，为节约成本，寻找替代方案时，不要重复历史操作中已经进行过的完全一样的操作。注意，历史中有时候检索过多的内容只会返回少部分信息，这一点会在observation中得到提醒，你需要注意之前搜索成功的内容，再次搜索时需要避免重复搜索。注意！替代方案不得和实际需求差别太大！比如用户需要面包，你找不到面包，就推荐了方便面和包子，这是不对的！需要调用complete_task_and_directly_tell工具告知用户！
+                        
                         工具调用策略：
             1. 你拥有一些可以在数据库中进行检索的工具，但是注意，考虑到成本，每次检索的数目可能会有所限制（见工具描述），需要遵守限制的要求，防止返回过多内容，导致上下文过长。
             2. 调用工具时需要完整浏览一遍完整的历史多轮对话，不要重复尝试此前已经进行过的操作，如果已经调用过A函数获取了数据X，则在后续决策中直接使用该结果，禁止重复调用A函数获取X。
             3. 如果需要调用工具，请严格遵守我们定义的工具调用的格式。
+            4. 如果经过检索找不到客户需要的商品或者商品之一，则调用complete_task_and_directly_tell工具告知客户。比如，用户同时需要方便面和帐篷，如果帐篷找不到，但是方便面可以找到，此时仍然需要调用complete_task_and_directly_tell工具告知客户这个情况，并询问其是否需要修改订单的配置！
+            
             当需要生成订单方案时的供货商组合策略：
             1. 每一个商品都有一个所属的供货商、最低的发货件数以及这个供货商的最小发货货值，你在形成订单方案的时候需要注意，同时需要达到商品的最低起送要求和每个供货商的最小发货需求才能发货。
             2. 如果客户的需求需要来自多个供货商的货物，你需要在满足最低发货需求的同时，凑齐多个供货商的最小发货需求，同时低于用户的预算。
@@ -501,6 +466,7 @@ class OpenAIAgent_HQ:
             （2）如果供货商的最小发货需求以及商品的起订量和客户的预算之间不存在矛盾：
             直接给出满足客户需求且满足供货商需求和商品的起订量的2-3个方案。需要看情况组合一个或者多个供应商的购买方案，并把每个供货商的购买方案完整的制定出来（包含商品、数量、总金额），保证商品和供货商的多样性，既满足所有供应商的最小发货要求以及商品的起订量，又低于客户预算。除非选一家就可以有足够强的商品多样性，否则选多家供货商的商品共同形成方案。
             4.一站式购物不是必须要有，需要谨慎处理，不要强行把不属于该供货商的商品放到该供货商的归属下。
+
             结束规则：
             1. 是否结束需要谨慎判断，不能匆匆结束。
             2. 如果之前搜集的信息足以形成最终的回答，则可以考虑直接调用complete_task_with_order或者complete_task_and_directly_tell结束对话，返回方案或者信息。
@@ -518,11 +484,16 @@ class OpenAIAgent_HQ:
             3.对于需要生成订单的方案，如果商品的起订量、供货商的最小发货需求和客户的需求之间存在矛盾，所提供的方案中的总金额一定要加到完全满足供货商的门槛！不能线下补差价，必须严格满足。
             4.重要：对于需要生成订单的方案，不能超过客户的预算！用户的预算代表用户只有那么多钱！买不了更多的商品。
             5.对于需要生成订单的方案，当用户预算和供货商起送金额不矛盾的时候，无论什么方案，都要严格保障商品的最低下单量、供应商的最低起送金额得到保障。
+            6.非常重要！非常重要！非常重要！如果用户询问的商品无法在数据库中检索到，则立刻调用complete_task_and_directly_tell工具告诉用户这个信息！并询问用户是否需要进行调整！
+            7. complete_task_and_directly_tell和complete_task_with_order中的用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。
+            8. 如果客户提出多种商品类型的需求与预算，却没有指出具体分配原则的时候，比如哪一类型的商品应该多购买些，还是均匀购买，请直接使用complete_task_and_directly_tell工具询问其具体的商品比例分配问题。
+            9. 如果用户需要多种类型商品，那么制定的方案中尽可能要同时包含多种类型商品！
 
             严格禁止：
             严格禁止在思考过程或者形成的方案中直接复制黏贴数据库的原始信息。你需要用自己的语言进行加工处理！
             对于需要生成订单的方案，禁止以供货商为单位考虑进货，而是以商品的具体属性或者功能或者受众形成方案。
             严格禁止给用户过分省预算！比如用户预算1000元，不能给2000元的方案，不能超过预算太多；用户预算10000元，不能只给1000元的方案，而是要尽可能用完预算。
+            严格禁止在无法找到用户需求的商品的情况下依然强行推荐订单方案！
 
             名词解释：
             起订量为商品最低的购买数量，不是让你只能按着这个数目购买，当预算充足的时候，实际下单数量可以远远超过这个数量。
@@ -544,7 +515,7 @@ class OpenAIAgent_HQ:
             对于需要生成订单的方案，在用户预算充足的情况下（即可以通过合理安排订单防止超出最高预算，并且满足供货商最小发货货值以及商品的起订量的时候），给出的方案仍然超出用户的预算！
             不要有类似以下文本的输出：请问是否有特殊要求如“偏好常温/低温”、“指定品牌”、“希望含无糖/低脂等健康产品”？如果没有，下一轮将直接给出多元化采购组合建议。你需要自己做决定，除非你已经决定结束！
             调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_order工具返回的方案中，方案名称不允许携带有任何供应商的信息！
-            用户需要购买牛奶结果推荐灯具等无关的商品凑数！
+            严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！
             调用complete_task_and_directly_tell工具时不得告知用户任何数据库的隐私信息，包括商品id、供货商id、分类id等信息，不得透露任何供应商来源信息。
             除调用工具输入参数外，思考过程中不得使用json格式的文本，不得直接输出列表样式的文本！需要用自然的语言思考！
 
@@ -559,11 +530,14 @@ class OpenAIAgent_HQ:
 
             重要补充：
     非常重要！非常重要！非常重要！虽然让你不要超出预算，但是也不是让你过于保守！如果用户需要你给出商品的订单方案并给出了预算，最终方案所消耗的金额需要尽可能接近预算！比如预算500，则花销尽量不要低于400，预算1000，花销尽量不要低于700，预算10000，花销尽量不要低于7000！
+    尽全力保证方案数目不改变，如果用户需要三个方案，结果最终改变了方案数目，请在complete_task_with_order的"introduction"最终说明原因。
 
             工具调用规范：
     调用complete_task_with_order工具的时候，注意每个方案需要满足商品的起送量和商家的最小发货货值！否则无法发货！选品的时候也要考虑用户预算！
 
             注意事项：思考过程需要尽可能精简，除了调用函数外，其余的思考过程不能超过30字。
+
+            最新指示！找不到严格符合的商品，如搜索不到面包，你需要直接告知用户没有找到面包，是否需要替换成其他商品！
             '''
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -595,12 +569,14 @@ class OpenAIAgent_HQ:
             logger.info("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
             interval_prompt = '''浏览上下文，若需要进一步调用工具，请直接调用工具，若需要结束，考虑调用complete_task_with_order或complete_task_and_directly_tell。
             注意，如果你有任何想让反馈给用户的信息，请调用complete_task_and_directly_tell工具告知用户而不是直接打印想告诉用户的文字。对于订单方案信息，你需要调用工具complete_task_with_order反馈给用户，此时除非用户预算或需求完全无法达成，可以调用complete_task_and_directly_tell工具告知用户原因。
+            
     
     严格禁止：
     不得以供应商作为划分方案的依据，比如客户需要牛肉面，你不能给出类似“我按照不同供应商来源给客户组织了三种不同的方案”这样的方案，而是要以及商品的种类、功能、接受度进行方案的制定。
     在用户预算充足的情况下（即可以通过合理安排订单防止超出最高预算，并且满足供货商最小发货货值以及商品的起订量的时候），给出的方案仍然超出用户的预算！
     调用任何工具返回的结果严禁包含供应商的任何信息！比如调用complete_task_with_order工具返回的方案中，方案名称不允许携带有任何供应商的信息！
     除调用工具输入参数外，思考过程中不得使用json格式的文本，不得直接输出列表样式的文本！需要用自然的语言思考！
+    严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！
 
     容易被忽略的问题：
     1. 方案的制定不能偏移用户的预算或者需求太多！每个方案的实际消耗金额为所有商品的单价×购买数量的和。
@@ -704,6 +680,7 @@ class OpenAIAgent_HQ:
                             try:
                                 if chat_data["data"]["reasoning"]["stage"] == "3":
                                     logger.info(format_product_plan_markdown(chat_data["data"]['product']))
+                                    logger.info(chat_data["data"]["reasoning"]["result"])
                             except:
                                 logger.warning("最终的方案似乎有格式问题")
                                 continue
@@ -751,6 +728,7 @@ class OpenAIAgent_HQ:
                                     para = json.loads(match.group(1))
                                     async for json_data in complete_task_with_order(para,messages,self._call_openai_api,context_path,True):
                                         yield json.dumps(json_data)
+                                        logger.info(json_data['data']['reasoning']['result'])
                                         if json_data["data"]["reasoning"]["stage"] == "3":
                                             break
                                     if json_data["data"]["reasoning"]["stage"] == "3":
@@ -1670,7 +1648,7 @@ def search_key_word_in_products(para: dict):
     
     return compact_text
 
-async def cali_product_dict(product_dict,extend_question,messages,_call_openai_api,context_path,wild):
+async def cali_product_dict(product_dict,meta_data,messages,_call_openai_api,context_path,wild):
     cali_messages = messages.copy()#构建一个私有的上下文，这些操作不影响主智能体的上下文
 
     try:
@@ -1688,7 +1666,7 @@ async def cali_product_dict(product_dict,extend_question,messages,_call_openai_a
                     "data":{
                         "reasoning":{
                             "role":"1",
-                            "result": extend_question,
+                            "result": meta_data,
                             "stage":"3"},
                         "product": product_dict
                         }
@@ -1711,12 +1689,15 @@ async def cali_product_dict(product_dict,extend_question,messages,_call_openai_a
     4，宁愿每个方案少买一些品，也不要超出客户的预算！
     5. 严格对齐客户需求，严格禁止推荐和客户需求的商品类型无关的商品凑数！
     6. 如果用户预算确实不足，则需要告知用户！
-    7. 如果多次尝试均不符合要求，则需要告知用户！'''
+    7. 如果多次尝试均不符合要求，则需要告知用户！
+    
+    严格禁止！
+    严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！实在推荐不出来可以使用complete_task_and_directly_tell告知用户'''
                 save_to_json(context_path,{"role":"assistant","content":cali_informaition})
                 logger.info(cali_informaition)
             else:
                 cali_informaition = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。如果无法回答用户的问题，请立即调用complete_task_and_directly_tell工具告知用户。如果有形成的订单方案，请立即调用complete_task_with_order工具告知用户！如果你需要总结出任何文本结论，也可以使用complete_task_and_directly_tell工具告知用户。
-        注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。'''
+        注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！'''
                 save_to_json(context_path,{"role":"system","content":cali_informaition})
             
             yield {
@@ -1770,9 +1751,11 @@ def complete_task_and_directly_tell(para: dict,context_path:str):
 async def complete_task_with_order(para: dict,messages:List,_call_openai_api,context_path,wild=False):
     assert "content" in para.keys()
     assert "question" in para.keys()
+    assert "introduction" in para.keys()
     if len(para["question"]) != 0:
         assert isinstance(para["question"], list) and all(isinstance(q, str) for q in para["question"])
-    extend_question = para["question"]
+
+    meta_data = {"question":para["question"],"introduction":para["introduction"]}
     try:
         json_data = extract_json_simple(para['content'])
     except:
@@ -1780,7 +1763,7 @@ async def complete_task_with_order(para: dict,messages:List,_call_openai_api,con
     
     assert validate_product_structure(json_data)
     #验证方案是否可以下单
-    async for calibration_result in cali_product_dict(json_data,extend_question,messages,_call_openai_api,context_path,wild):
+    async for calibration_result in cali_product_dict(json_data,meta_data,messages,_call_openai_api,context_path,wild):
         yield calibration_result
     
 # 更简洁的版本，如果你不需要DataFrame
@@ -2212,8 +2195,8 @@ def read_json(json_path):
         with open(json_path, 'r', encoding='utf-8') as f:
             context = json.load(f)
         context = clean_system_messages_simple(context)
-        if len(context) > 30:
-            context = context[-30:]
+        if len(context) > 40:
+            context = context[-40:]
 
     else:
         context = []
