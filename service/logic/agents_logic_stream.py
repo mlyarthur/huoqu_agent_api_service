@@ -314,6 +314,7 @@ async def main():
     #我需要方便面和碳酸饮料，预算400元，面向学生，至少三个方案
     #我看到小店有康师傅矿泉水，2元一瓶，有没有更划算的单品
     #最近周边有没有什么大事件发生，结合这个事件，为我推荐一些可能卖的比较好的商品
+    #我需要方便面和碳酸饮料，预算100元
     """主函数，自动遍历所有 yield"""
     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
@@ -323,8 +324,8 @@ async def main():
     role_list = []
     #1236019可以用来研究一下方案格式的问题
     async for result in huoqu_generate_products_agent(
-        salesman_id="1236068",
-        keyword="我需要你把预算用完"
+        salesman_id="1236085",
+        keyword="我看到小店有康师傅矿泉水，2元一瓶，有没有更划算的单品"
     ):  
         result = eval(result)
         # stage = result.get("stage", "未知阶段")
