@@ -538,7 +538,7 @@ class OpenAIAgent_HQ:
 
             注意事项：思考过程需要尽可能精简，除了调用函数外，其余的思考过程不能超过30字。
 
-            最新指示！找不到严格符合的商品，如搜索不到面包，你需要直接告知用户没有找到面包，是否需要替换成其他商品！
+            最新指示！找不到严格符合的商品，如搜索不到面包，你需要直接告知用户没有找到面包，是否需要替换成其他商品！对于需要形成订单的方案，若客户没有指定方案数目，默认2-3种方案！
             '''
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
@@ -618,189 +618,189 @@ class OpenAIAgent_HQ:
             
     
     async def multi_chat(self, user_input: str, context_path:str,max_round=5) -> str:
-        #try:
-        save_to_json(json_path=context_path,
-                    save_dict={"role": "user", "content": user_input})
-        messages = read_json(context_path)
-        json_data = await self.intent_recognization(messages)
-        
-        logger.info(json_data["content"])
-        if json_data["strategy_id"] == 1:
-            yield json.dumps({"code": 200,
-                            "msg": "ok",
-                            "data":{
-                                "reasoning":{
-                                    "role":"1",
-                                    "result": json_data["content"],
-                                    "stage":"4"},
-                                "product": []
-                                }
-                            })
-        else:
+        try:
             save_to_json(json_path=context_path,
-                    save_dict={"role": "assistant", "content": json_data["content"]+"\n我接下来有两种选择，直接回答用户问题，或者调用工具探索数据库。"})
-            yield json.dumps({"code": 200,
-                            "msg": "ok",
-                            "data":{
-                                "reasoning":{
-                                    "role":"1",
-                                    "result": json_data["content"],
-                                    "stage":"1"},
-                                "product": []
-                                }
-                            })
-            
-            # 如果有工具可用，添加工具描述到系统提示[1](@ref)
-            if self.tools:
-                tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
-                                            for tool in self.tools])
-                system_message = self.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}"
-            save_to_json(json_path=context_path,
-                        save_dict={"role": "system", "content": system_message,"position":"main"})
+                        save_dict={"role": "user", "content": user_input})
             messages = read_json(context_path)
-
-            response = await self._call_openai_api(messages)
-            save_to_json(json_path=context_path,
-                        save_dict={"role": "assistant", "content": response})
-            messages = read_json(context_path)
-
-            logger.info(clean_agent_response_precise(response))
+            json_data = await self.intent_recognization(messages)
             
-            
-            #开始工具调用循环
-            for round in range(max_round):
-                async for chat_data in self.chat(context_path=context_path, response=response):
-                    # 先 yield 数据
-                    yield json.dumps(chat_data)
-                    # 更新 response
-                    response = read_json(context_path)[-1]["content"]
-                   # 在收到数据后立即检查 stage
+            logger.info(json_data["content"])
+            if json_data["strategy_id"] == 1:
+                yield json.dumps({"code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{
+                                        "role":"1",
+                                        "result": json_data["content"],
+                                        "stage":"4"},
+                                    "product": []
+                                    }
+                                })
+            else:
+                save_to_json(json_path=context_path,
+                        save_dict={"role": "assistant", "content": json_data["content"]+"\n我接下来有两种选择，直接回答用户问题，或者调用工具探索数据库。"})
+                yield json.dumps({"code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{
+                                        "role":"1",
+                                        "result": json_data["content"],
+                                        "stage":"1"},
+                                    "product": []
+                                    }
+                                })
+                
+                # 如果有工具可用，添加工具描述到系统提示[1](@ref)
+                if self.tools:
+                    tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
+                                                for tool in self.tools])
+                    system_message = self.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}"
+                save_to_json(json_path=context_path,
+                            save_dict={"role": "system", "content": system_message,"position":"main"})
+                messages = read_json(context_path)
+
+                response = await self._call_openai_api(messages)
+                save_to_json(json_path=context_path,
+                            save_dict={"role": "assistant", "content": response})
+                messages = read_json(context_path)
+
+                logger.info(clean_agent_response_precise(response))
+                
+                
+                #开始工具调用循环
+                for round in range(max_round):
+                    async for chat_data in self.chat(context_path=context_path, response=response):
+                        # 先 yield 数据
+                        yield json.dumps(chat_data)
+                        # 更新 response
+                        response = read_json(context_path)[-1]["content"]
+                        # 在收到数据后立即检查 stage
+                        if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
+                            
+                            if len(chat_data["data"]['product']) != 0:
+                                try:
+                                    if chat_data["data"]["reasoning"]["stage"] == "3":
+                                        logger.info(format_product_plan_markdown(chat_data["data"]['product']))
+                                        logger.info(chat_data["data"]["reasoning"]["result"])
+                                except:
+                                    logger.warning("最终的方案似乎有格式问题")
+                                    continue
+                            break  # 或者 break 跳出 async for 循环
+
                     if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
-                        
-                        if len(chat_data["data"]['product']) != 0:
-                            try:
-                                if chat_data["data"]["reasoning"]["stage"] == "3":
-                                    logger.info(format_product_plan_markdown(chat_data["data"]['product']))
-                                    logger.info(chat_data["data"]["reasoning"]["result"])
-                            except:
-                                logger.warning("最终的方案似乎有格式问题")
-                                continue
-                        break  # 或者 break 跳出 async for 循环
+                        break
 
-                if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
-                    break
-
-                if round == max_round - 1:
-                    n_try = 0
-                    n_try_max = 5
-                    while n_try <= n_try_max:
-                        n_try += 1
-                        if n_try > n_try_max:
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": self.system_prompt_enforce_summary})
-                            messages = read_json(context_path)
-                            response = await self._call_openai_api(messages)
-                            save_to_json(context_path,{"role":"assistant","content":response})
-                            logger.info(response)
-                            yield json.dumps({
-                                            "code": 200,
-                                            "msg": "ok",
-                                            "data":{
-                                                "reasoning":{"role":"1",
-                                                            "result":response,
-                                                            "stage":"4"},
-                                                "product": []
-                                                }
-                                            })
-                            logger.warning("超限阶段总结出现错误，请稍后重试")
-                            break
-                        else:
-                            save_to_json(json_path=context_path,
-                                save_dict={"role": "system", "content": self.system_prompt_round_out})
-                            messages = read_json(context_path)
-                            response = await self._call_openai_api(messages)
-                            save_to_json(context_path,{"role":"assistant","content":response})
-                            
-                            try:
-                                if "complete_task_with_order" in response:
-
-                                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                                    match = re.search(pattern, response.strip(), re.DOTALL)
-                                    assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
-                                    para = json.loads(match.group(1))
-                                    async for json_data in complete_task_with_order(para,messages,self._call_openai_api,context_path,True):
-                                        yield json.dumps(json_data)
-                                        logger.info(json_data['data']['reasoning']['result'])
-                                        if json_data["data"]["reasoning"]["stage"] == "3":
-                                            break
-                                    if json_data["data"]["reasoning"]["stage"] == "3":
-                                            break
-
-
-                                if "complete_task_and_directly_tell" in response:
-                                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                                    match = re.search(pattern, response.strip(), re.DOTALL)
-                                    para = json.loads(match.group(1))
-                                    response,product = complete_task_and_directly_tell(para,context_path)
-                                    
-                                    logger.info(para)
-                                    if len(product) == 0:
-                                        yield json.dumps({
-                                                    "code": 200,
-                                                    "msg": "ok",
-                                                    "data":{
-                                                        "reasoning":{"role":"1",
-                                                                    "result":response,
-                                                                    "stage":"4"},
-                                                        "product": []
-                                                        }
-                                                    })
-                                    else:
-                                        yield json.dumps({
-                                                    "code": 200,
-                                                    "msg": "ok",
-                                                    "data":{
-                                                        "reasoning":{"role":"1",
-                                                                    "result":response,
-                                                                    "stage":"4"},
-                                                        "product": product
-                                                        }
-                                                    })
-                                    break
-                            
-
-                            except:
+                    if round == max_round - 1:
+                        n_try = 0
+                        n_try_max = 5
+                        while n_try <= n_try_max:
+                            n_try += 1
+                            if n_try > n_try_max:
                                 save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！"})
-                            
-                    
+                                    save_dict={"role": "system", "content": self.system_prompt_enforce_summary})
+                                messages = read_json(context_path)
+                                response = await self._call_openai_api(messages)
+                                save_to_json(context_path,{"role":"assistant","content":response})
+                                logger.info(response)
+                                yield json.dumps({
+                                                "code": 200,
+                                                "msg": "ok",
+                                                "data":{
+                                                    "reasoning":{"role":"1",
+                                                                "result":response,
+                                                                "stage":"4"},
+                                                    "product": []
+                                                    }
+                                                })
+                                logger.warning("超限阶段总结出现错误，请稍后重试")
+                                break
+                            else:
+                                save_to_json(json_path=context_path,
+                                    save_dict={"role": "system", "content": self.system_prompt_round_out})
+                                messages = read_json(context_path)
+                                response = await self._call_openai_api(messages)
+                                save_to_json(context_path,{"role":"assistant","content":response})
+                                
+                                try:
+                                    if "complete_task_with_order" in response:
+
+                                        pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                                        match = re.search(pattern, response.strip(), re.DOTALL)
+                                        assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
+                                        para = json.loads(match.group(1))
+                                        async for json_data in complete_task_with_order(para,messages,self._call_openai_api,context_path,True):
+                                            yield json.dumps(json_data)
+                                            logger.info(json_data['data']['reasoning']['result'])
+                                            if json_data["data"]["reasoning"]["stage"] == "3":
+                                                break
+                                        if json_data["data"]["reasoning"]["stage"] == "3":
+                                                break
+
+
+                                    if "complete_task_and_directly_tell" in response:
+                                        pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                                        match = re.search(pattern, response.strip(), re.DOTALL)
+                                        para = json.loads(match.group(1))
+                                        response,product = complete_task_and_directly_tell(para,context_path)
+                                        
+                                        logger.info(para)
+                                        if len(product) == 0:
+                                            yield json.dumps({
+                                                        "code": 200,
+                                                        "msg": "ok",
+                                                        "data":{
+                                                            "reasoning":{"role":"1",
+                                                                        "result":response,
+                                                                        "stage":"4"},
+                                                            "product": []
+                                                            }
+                                                        })
+                                        else:
+                                            yield json.dumps({
+                                                        "code": 200,
+                                                        "msg": "ok",
+                                                        "data":{
+                                                            "reasoning":{"role":"1",
+                                                                        "result":response,
+                                                                        "stage":"4"},
+                                                            "product": product
+                                                            }
+                                                        })
+                                        break
+                                
+
+                                except:
+                                    save_to_json(json_path=context_path,
+                                        save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！"})
+                                
+                        
 
 
 
-                    
-                    
-                    
-                    break
+                        
+                        
+                        
+                        break
 
 
-        logger.info("正常走完流程")           
+            logger.info("正常走完流程")           
 
-        # except Exception as e:
-        #     #import pdb;pdb.set_trace()
-        #     error_info = get_error_info(e)
-        #     logger.info(error_info["message"])
-        #     yield json.dumps({
-        #             "code": 201,
-        #             "msg": error_info["message"],
-        #             "data":{
-        #                 "reasoning":{
-        #                     "role": "1", #//枚举  1-货渠    2-货涯
-        #                     "result": "出现错误，请重新尝试",
-        #                     "stage": "1",#// 0-观察  1-思考  2-最终回答 ",标记文本内容枚举：思考还是最终回答检索数据库的观察",
-        #                 },
-        #                 "product": []
-        #             }
-        #             })
+        except Exception as e:
+            #import pdb;pdb.set_trace()
+            error_info = get_error_info(e)
+            logger.info(error_info["message"])
+            yield json.dumps({
+                    "code": 201,
+                    "msg": error_info["message"],
+                    "data":{
+                        "reasoning":{
+                            "role": "1", #//枚举  1-货渠    2-货涯
+                            "result": "网络出现错误，请重新尝试",
+                            "stage": "1",#// 0-观察  1-思考  2-最终回答 ",标记文本内容枚举：思考还是最终回答检索数据库的观察",
+                        },
+                        "product": []
+                    }
+                    })
 
     
     async def intent_recognization(self,messages):
@@ -1312,7 +1312,7 @@ def enhance_product_dict(product_dict):
     for idx, row in product_df.iterrows():
         product_id = row['商品id']
         product_info_dict[product_id] = {
-            'product_name': row['商品名称'] if "规格" in row.index else row['商品名称'],
+            'product_name': row['商品名称'] + row['规格'] if "规格" in row.index else row['商品名称'],
             'product_cost': row['进价'],  # 使用进价作为真正的商品单价
             'supplier_id': row['供货商ID']
         }
@@ -1694,11 +1694,16 @@ async def cali_product_dict(product_dict,meta_data,messages,_call_openai_api,con
     7. 如果多次尝试均不符合要求，则需要告知用户！
     
     严格禁止！
-    严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！实在推荐不出来可以使用complete_task_and_directly_tell告知用户'''
+    严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！实在推荐不出来可以使用
+    complete_task_and_directly_tell告知用户
+    
+    非常注意！
+    你的所有方案需要跟随用户的最新需求，比如上一轮客户问牛奶方案，这一轮问火锅方案，那么你就不能把牛奶方案也总结进去了！'''
                 save_to_json(context_path,{"role":"assistant","content":cali_informaition})
                 logger.info(cali_informaition)
             else:
                 cali_informaition = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。如果无法回答用户的问题，请立即调用complete_task_and_directly_tell工具告知用户。如果有形成的订单方案，请立即调用complete_task_with_order工具告知用户！如果你需要总结出任何文本结论，也可以使用complete_task_and_directly_tell工具告知用户。
+                注意，你的所有方案需要跟随用户的最新需求，比如上一轮客户问牛奶方案，这一轮问火锅方案，你就不能把牛奶方案也总结进去了！
         注意保护数据库隐私，不得透露任何工具调用细节，不得透露任何供应商信息和商品id信息。严格禁止推荐和用户需求无关的商品凑数！比如在用户需要购买牛奶时推荐灯具等无关的商品！'''
                 save_to_json(context_path,{"role":"system","content":cali_informaition})
             
@@ -1733,6 +1738,7 @@ def complete_task_and_directly_tell(para: dict,context_path:str):
     product_df = pd.read_csv(CONFIG['database_path'])
     real_name = product_df['商品名称'].tolist()
     real_id = product_df['商品id'].tolist()
+    size = product_df['规格'].tolist()
 
     try:
         assert all([id in real_id for id in product_id])
@@ -1746,7 +1752,7 @@ def complete_task_and_directly_tell(para: dict,context_path:str):
         save_to_json(context_path,
                      {"role":"assistant","content":f"由于调用complete_task_and_directly_tell时product_id参数超出允许的最大商品数目:{n_max_return}个，所以只提取前十个商品给用户：{product_id}"})
     
-    product = [{"product_id":id,"product_name":real_name[real_id.index(id)]} for id in product_id]
+    product = [{"product_id":id,"product_name":real_name[real_id.index(id)]+size[real_id.index(id)]} for id in product_id]
 
     return response,product
     
