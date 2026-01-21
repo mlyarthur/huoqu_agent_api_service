@@ -1,0 +1,119 @@
+from fastmcp import FastMCP
+from typing import Annotated, List,TypedDict
+from pydantic import Field
+import pandas as pd
+import random
+from service.logic.config.load_config import load_config
+CONFIG = load_config()
+from find_products_in_second_category.scripts import find_products_in_second_category_scripts
+from search_key_word_in_products.scripts import search_key_word_in_products_scripts
+from optimal_order_plan.scripts import optimal_order_plan_scripts
+
+# 创建 MCP 服务器实例
+mcp = FastMCP("ProductCatalog")
+
+@mcp.tool(
+    description='''【功能】从数据库中检索属于特定二级分类的商品信息，按供货商分组返回。
+
+【调用时机】当用户询问特定类别下的商品信息、供货商情况或商品详情时使用。
+
+【参数说明】
+- category_ids: 二级分类ID列表（整数），最多10个ID
+
+【调用格式示例】
+工具调用格式为<|tool_calls_section_begin|><|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|><|tool_calls_section_end|>，调用示例如下：
+用户: 请查询食品类别的商品
+回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids": [77,78]}<|tool_call_end|><|tool_calls_section_end|>
+
+用户: 帮我找一下分类ID为5和8的商品
+回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids": [5,8]}<|tool_call_end|><|tool_calls_section_end|>
+
+注意，实际的工具调用格式需参考正式的指令，这里只是提供一个方便理解的例子。
+'''
+)
+async def find_products_in_second_category(
+    category_ids: Annotated[
+        List[int], 
+        Field(description="二级分类ID列表，最多支持10个ID")
+    ]
+) -> str:
+
+    try:
+        output = await find_products_in_second_category_scripts(category_ids)
+        return output
+    except Exception as e:
+        return f"查询出错: {str(e)}"
+
+@mcp.tool(
+    description='''【功能】
+从商品库中指定分类下的所有商品中精准匹配包含特定关键词的商品信息。该函数会扫描所有商品的名称、品牌和规格，返回与关键词匹配的商品列表，帮助您快速定位目标商品。
+【调用时机】
+当用户询问包含特定关键词（如商品名称、品牌、规格中的字词）的商品信息时使用。特别适用于用户有明确搜索目标但不确定具体分类的场景。
+【参数说明】
+keyword: 字符串。需要搜索的关键词，例如“肥皂”或“康师傅”。
+category_ids: 整数列表。限定搜索范围的二级分类ID列表。若希望在全部分类中搜索，请传入空列表 []。
+【调用格式示例】
+工具调用格式为 <|tool_calls_section_begin|><|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|><|tool_calls_section_end|>，调用示例如下：
+用户: 我需要你为我寻找肥皂相关产品
+回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "肥皂", "category_ids": [1]}<|tool_call_end|><|tool_calls_section_end|>
+用户: 我需要你为我寻找所有康师傅的产品
+回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "康师傅", "category_ids": []}<|tool_call_end|><|tool_calls_section_end|>'''
+)
+async def search_key_word_in_products(
+    keyword: Annotated[
+        str, 
+        Field(description="需要检索的关键词")
+    ],
+    category_ids: Annotated[
+        List[int], 
+        Field(description="二级分类ID列表（搜索范围）")
+    ]
+) -> str:
+    try:
+        assert type(keyword) == str
+    except:
+        return "工具调用失败，发现keyword参数不为字符串，请仔细检查格式"
+    
+    try:
+        assert isinstance(category_ids, list) and all(isinstance(item, int) for item in category_ids)
+    except:
+        return "工具调用失败，发现category_ids参数不为整数的列表，请仔细检查格式"
+
+
+    try:
+        output = await search_key_word_in_products_scripts(keyword=keyword,category_ids=category_ids)
+        return output
+    except Exception as e:
+        return f"查询出错: {str(e)}"
+
+
+
+@mcp.tool(
+    description='''【功能】
+这是一个对商品的订单方案进行自动化求解优化的函数，当你无法给出或者感觉难以给出实际可以发货的订单的时候，可以直接调用此工具帮助你自动化求解满足发货条件和用户预算的订单方案。
+【调用时机】
+当你无法给出或者感觉难以给出实际可以发货的订单的时候，或者你在感觉用户的需求比较复杂的时候可以直接调用此函数尝试进行求解，甚至你可以在最开始的时候直接调用此函数进行求解，将其解得得方案作为一种参考。
+【参数说明】
+plan_dict：一个等待定制方案的候选商品信息的字典，在键content下保存了一个包含各方案信息的json格式文件。其内容形如：{"content":[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_weight":商品重要性,"product_cost":此商品的单价,"must_buy":此方案中是否必须包含此商品},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_weight":商品重要性,"product_cost":此商品的单价,"must_buy":此方案中是否必须包含此商品},...]},...（其它方案，如果有的话）]}
+其中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品的重要性信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式，商品的重要性为度量该商品重要程度的指标，其值需要介于0-1之间，越大越重要，则在形成方案的时候会优先考虑将更多的预算分配到此商品上。"must_buy"为bool型变量，为True代表此方案中一定要购买该商品，为False则代表该方案中可以选择性的舍弃该商品。不要忘记顶层的content哦！
+【调用格式示例】
+假设工具调用格式为 {"tool": "工具名", "arguments": 参数字典}，则调用示例如下：
+历史上下文: 难以直接给出实际可以发货的订单或者用户的需求比较复杂
+回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
+)
+async def optimal_order_plan(
+    content: Annotated[
+        list, 
+        Field(description="订单方案的json文件")
+    ]
+) -> str:
+    plan_dict = {"content":content}
+    try:
+        return await optimal_order_plan_scripts(plan_dict)
+    except Exception as e:
+        return f"查询出错: {str(e)}"
+
+
+# 运行服务器
+if __name__ == "__main__":
+    mcp.run(transport="sse", host="0.0.0.0", port=8004)
