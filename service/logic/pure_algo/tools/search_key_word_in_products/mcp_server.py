@@ -118,7 +118,7 @@ async def search_key_word_in_products_scripts(
         matched_products = comprehensive_search(product_data, keyword)
         
         if matched_products.empty:
-            return f"关键词 '{keyword}' 未检索到相关商品"
+            return f"关键词 '{keyword}' 未检索到相关商品。可以尝试一下全局搜索。"
         
         # 3. 限制结果数量
         out_of_limit_prompt = ""

@@ -26,7 +26,6 @@ from service.logic.pure_algo.prompts import SystemPrompts
 CONFIG = load_config()
 
 
-
 class OpenAIAgent_HQ:
     """
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
@@ -44,6 +43,8 @@ class OpenAIAgent_HQ:
         self.base_url = base_url
         self.api_key = api_key
         self.model = model
+        self.detailed_requirements = ''
+        self.optimal_plan = '暂无方案。'
         self.function_map = {}
         # self.function_map = {"find_products_in_second_category":find_products_in_second_category,
         #             "search_key_word_in_products":search_key_word_in_products,
@@ -209,6 +210,21 @@ class OpenAIAgent_HQ:
         #logger.info(response)
         messages = read_json(context_path)
         if self.tools and "functions" in response:
+            #首先检查是否调用了多个工具
+            if response.count("functions") > 1:
+                logger.info("一次只允许调用单个工具，检测到多工具调用，重新生成响应")
+                save_to_json(context_path,{"role":"assistant","content":"一次只允许调用单个工具，检测到多工具调用，重新生成响应"})
+                return {
+                                    "code": 200,
+                                    "msg": "ok",
+                                    "data":{
+                                        "reasoning":{"role":"1",
+                                                    "result":"工具校准中",
+                                                    "stage":"1"},
+                                        "product": []
+                                        }
+                                    }
+
             #首先判断是否存在结束标志
             if "complete_task_with_order" in response:
                 try:
@@ -305,6 +321,7 @@ class OpenAIAgent_HQ:
                             match = re.search(pattern, response, re.DOTALL)
                             para = json.loads(match.group(1))
                             observation = await self.function_map[tool["name"]](para)
+                            self.optimal_plan = observation
                             observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation}"
                             logger.info(observation)
                             
@@ -317,8 +334,8 @@ class OpenAIAgent_HQ:
                             #提取参数
                             logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
                             pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                            #import pdb;pdb.set_trace()
                             match = re.search(pattern, response, re.DOTALL)
+                            #import pdb;pdb.set_trace()
                             para = json.loads(match.group(1))
                             #import pdb;pdb.set_trace()
                             async with Client(self.server_url) as client:
@@ -327,9 +344,11 @@ class OpenAIAgent_HQ:
                                         para,  # 替换为实际的分类ID
                                         timeout = 5
                                     )
-                            
-                            observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation.content[0].text}"
+                            if 'name' == "optimal_order_plan":
+                                self.optimal_plan = observation
+                            observation = f"调用工具 {tool['name']} 观察到结果：\n{observation.content[0].text}"
                             logger.info(observation)
+                            
                             
                             #self._record_action("observation", observation)
                             save_to_json(json_path=context_path,
@@ -337,7 +356,7 @@ class OpenAIAgent_HQ:
                             messages = read_json(context_path)
                             tool_used = True
                     except Exception as e:
-                        observation = f"工具 {tool['name']} 执行错误: 注意调用工具的格式"
+                        observation = f"工具 {tool['name']} 执行错误: 注意调用工具的格式。报错如下：{e}"
                         logger.info(observation)
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": observation})
@@ -346,8 +365,13 @@ class OpenAIAgent_HQ:
                     
 
                     if tool_used:
-                        # 如果有工具调用，重新生成响应
-                        interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used
+                        # 如果有工具调用，插入提示词考虑接下来的响应
+                        if "optimal_order_plan" in response:
+                            interval_prompt = SystemPrompts.system_prompt_interval_when_optimal_tool_used + self.detailed_requirements + f"\n如果你无法接受optimal_order_plan工具返回的结果或者其备用方案严重违背用户的需求，或者其发生报错，则你需要调用optimal_order_plan工具重新调整方案，使其满足需求！\n如果optimal_order_plan工具返回的结果符合用户需求，或者你可以接受其备用的方案，则可以将其指定的方案直接最终方案返回给用户。注意，optimal_order_plan工具返回的结果如下，如果需要直接形成最终方案的话不要记错了：\n{self.optimal_plan}"
+
+                        else:
+                            interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！如果没有要求的话，直接把商品购买的上下限参数设置为和user_budget一致即可！"
+                        
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
                         messages = read_json(context_path)
@@ -359,6 +383,18 @@ class OpenAIAgent_HQ:
                         logger.info(response)
                         if "function" not in response and has_json_structure_basic(response):
                             logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
+                            save_to_json(json_path=context_path,
+                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用'})
+                            return {
+                                    "code": 200,
+                                    "msg": "ok",
+                                    "data":{
+                                        "reasoning":{"role":"1",
+                                                    "result":"工具校准中",
+                                                    "stage":"1"},
+                                        "product": []
+                                        }
+                                    }
                         else:
                             return {
                                     "code": 200,
@@ -376,7 +412,7 @@ class OpenAIAgent_HQ:
             
         else:
             logger.info("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
-            interval_prompt = SystemPrompts.system_prompt_interval_when_tool_not_used
+            interval_prompt = SystemPrompts.system_prompt_interval_when_tool_not_used + self.detailed_requirements + f"\n如果你无法接受optimal_order_plan工具返回的结果或者其备用方案严重违背用户的需求，或者其发生报错，则你需要调用optimal_order_plan工具重新调整方案，使其满足需求！\n如果optimal_order_plan工具返回的结果符合用户需求，或者你可以接受其备用的方案，则可以将其指定的方案直接最终方案返回给用户。\n\n你若可以接受请使用complete_task_with_order工具严格返回该方案！注意，返回的该方案的商品id和数量必须和optimal_order_plan工具返回的结果完全一致！"
             save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}"})
             messages = read_json(context_path)
@@ -389,6 +425,18 @@ class OpenAIAgent_HQ:
             
             if "function" not in response and has_json_structure_basic(response):
                 logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
+                save_to_json(json_path=context_path,
+                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用'})
+                return {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{"role":"1",
+                                        "result":"工具校准中",
+                                        "stage":"1"},
+                            "product": []
+                            }
+                        }
             else:
                 logger.info(response)
                 return {
@@ -424,6 +472,10 @@ class OpenAIAgent_HQ:
                                     }
                                 })
             else:
+                if json_data["detailed_requirements"] != "":
+                    self.detailed_requirements = f'\n注意，用户提出的以下需求不要忘记：{json_data["detailed_requirements"]}'
+                else:
+                    self.detailed_requirements = ''
                 save_to_json(json_path=context_path,
                         save_dict={"role": "assistant", "content": json_data["content"]+"\n我接下来有两种选择，直接回答用户问题，或者调用工具探索数据库。"})
                 yield json.dumps({"code": 200,
@@ -441,7 +493,7 @@ class OpenAIAgent_HQ:
                 if self.tools:
                     tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
                                                 for tool in self.tools])
-                    system_message = self.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}"
+                    system_message = self.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}" + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！"
                 save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": system_message,"position":"main"})
                 messages = read_json(context_path)
@@ -506,6 +558,7 @@ class OpenAIAgent_HQ:
                                         json_data = await complete_task_with_order(para,context_path,True)
                                         if json_data["data"]["reasoning"]["stage"] != "3":
                                             save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"]})
+
                                         yield json.dumps(json_data)
                                         logger.info(json_data['data']['reasoning']['result'])
                                         if json_data["data"]["reasoning"]["stage"] == "3":
@@ -569,6 +622,7 @@ class OpenAIAgent_HQ:
                 json_data = extract_json_simple(response)
                 assert 'strategy_id' in json_data.keys()
                 assert 'content' in json_data.keys()
+                assert 'detailed_requirements' in json_data.keys()
                 assert json_data['strategy_id'] in [1,2]
                 break
             except:
@@ -1345,7 +1399,7 @@ async def cali_product_dict(product_dict,meta_data,context_path,wild):
                     }
                 
             else:
-                cali_informaition = SystemPrompts.system_prompt_cali_information_wild
+                cali_informaition = f'''{validation_results[1]}\n{SystemPrompts.system_prompt_cali_information_wild}'''
             
                 return {
                     "code": 200,
@@ -1444,7 +1498,17 @@ async def complete_task_with_order(para: dict,context_path,wild=False):
 
     #检查是否有方案为空
     if not all([len(item["product"])>0 for item in para["content"]]):
-        return "发现有方案的商品数目为0，不允许出现这类情形！"
+        return {
+                    "code": 200,
+                    "msg": "ok",
+                    "data":{
+                        "reasoning":{
+                            "role":"1",
+                            "result":"发现有方案的商品数目为0，不允许出现这类情形！",
+                            "stage":"1"},
+                        "product": []
+                        }
+                    }
 
 
     meta_data = {"question":para["question"],"introduction":para["introduction"]}#这里的question是额外推测可能需要问的三个问题

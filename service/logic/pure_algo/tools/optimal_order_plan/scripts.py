@@ -58,7 +58,7 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
             if not isinstance(product, dict):
                 return False, f"方案 {i} 的商品 {j} 必须是字典类型"
             
-            product_required_keys = ["product_id", "product_name", "product_weight", "product_cost"]
+            product_required_keys = ["product_id", "product_name", "product_weight", "product_cost","spend_upper_bound","spend_lower_bound","must_buy"]
             for p_key in product_required_keys:
                 if p_key not in product:
                     return False, f"方案 {i} 的商品 {j} 缺少必需的键 '{p_key}'"
@@ -71,13 +71,29 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
             if not isinstance(product["product_name"], str):
                 return False, f"方案 {i} 的商品 {j} 的 'product_name' 必须是字符串类型"
             
-            # 检查商品重要性类型和范围
+
+            #检查商品重要性类型和范围
+            if not isinstance(product["product_weight"], (int, float)):
+                return False, f"方案 {i} 的商品 {j} 的 'product_weight' 必须是数字类型"
+            
+
+            #检查商品重要性类型和范围
             if not isinstance(product["product_weight"], (int, float)):
                 return False, f"方案 {i} 的商品 {j} 的 'product_weight' 必须是数字类型"
             
             if not (0 <= product["product_weight"] <= 1):
                 return False, f"方案 {i} 的商品 {j} 的 'product_weight' 必须在0-1之间"
-            
+            # 检查商品花销的上下限
+            if not isinstance(product["spend_upper_bound"], (int,float)) and product["spend_upper_bound"] is not None:
+                return False, f"方案 {i} 的商品 {j} 的 'spend_upper_bound' 必须是数字类型或者null"
+
+            if not isinstance(product["spend_lower_bound"], (int,float)) and product["spend_lower_bound"] is not None:
+                return False, f"方案 {i} 的商品 {j} 的 'spend_lower_bound' 必须是数字类型或者null"
+
+            if product["spend_lower_bound"] is not None and product["spend_upper_bound"] is not None:
+                if not (0 <= product["spend_lower_bound"] <= product["spend_upper_bound"]):
+                    return False, f"方案 {i} 的商品 {j} 的 'spend_lower_bound' 必须小于等于 'spend_upper_bound'"
+
             # 检查商品单价类型
             if not isinstance(product["product_cost"], (int, float)):
                 return False, f"方案 {i} 的商品 {j} 的 'product_cost' 必须是数字类型"
@@ -165,8 +181,10 @@ def _format_optimization_result(model, product_list, x_vars, user_budget):
 def optimize_product_purchase(
     product_list: List[Dict], 
     user_budget: float,
-    lambda_param: float = 0.1,
-    lambda_variety:float = 0.2
+    lambda_param: float = 0.001,
+    lambda_variety:float = 0.2,
+    lambda_commission:float = 1.0,
+    lambda_weighted = 1.0,
 ) -> Tuple[bool, any]:
     """
     优化商品采购方案 - 支持must_buy约束和权重优先级
@@ -210,6 +228,16 @@ def optimize_product_purchase(
         
         # 预算差值变量
         delta = pulp.LpVariable("delta", lowBound=0)
+
+        # 创建绝对偏差变量（每个商品一个）
+        abs_dev_vars = {}  # 存储每个商品的绝对偏差变量
+
+        for product in product_list:
+            product_id = product['product_id']
+            # 非负变量，表示 |实际成本 - 预期成本|
+            abs_dev_vars[product_id] = pulp.LpVariable(
+                f"abs_dev_{product_id}", lowBound=0
+            )
         
         # 4. 构建目标函数
         # 4.1 最大化加权总成本
@@ -219,13 +247,30 @@ def optimize_product_purchase(
         ])
         # 4.2 增加商品种类奖励
         variety_bonus = pulp.lpSum([z_vars[product['product_id']] for product in product_list]) 
+        # 4.3 加入佣金奖励
+        commission_bonus = pulp.lpSum([product['product_commission'] * x_vars[product['product_id']] for product in product_list])
+        # 4.4 计算总绝对偏差成本
+        for product in product_list:
+            product_id = product['product_id']
+            expected_ratio = product['product_weight']
+            # 计算基于权重的预期成本
+            expected_cost = expected_ratio * user_budget
+            # 计算实际成本
+            actual_cost = product['product_cost'] * x_vars[product_id]
+            
+            # 定义绝对偏差的线性化约束
+            # 约束1: abs_dev >= actual_cost - expected_cost
+            model += abs_dev_vars[product_id] >= actual_cost - expected_cost, f"Abs_Dev_Pos_{product_id}"
+            # 约束2: abs_dev >= -(actual_cost - expected_cost) 即 abs_dev >= expected_cost - actual_cost
+            model += abs_dev_vars[product_id] >= expected_cost - actual_cost, f"Abs_Dev_Neg_{product_id}"
+        weighted_delta = pulp.lpSum([abs_dev_vars[product['product_id']] for product in product_list])
 
         # 最终目标函数：最大化加权成本 + λ_variety ×多样性奖励 - λ_delta × 预算差值
         # lambda_variety*user_budget*variety_bonus的含义为，每新增一个商品，等于增加lambda_variety倍的weighted_total_cost带来的奖励，也意味着宁愿损失lambda_variety的总成本，也要把商品数目加一个，这是可以接受的，因为lambda_variety在0.1-0.2的水平
-        model += weighted_total_cost + lambda_variety*user_budget*variety_bonus - lambda_param * delta
+        model += weighted_total_cost + lambda_variety*user_budget*variety_bonus - lambda_param * delta + lambda_commission*commission_bonus - lambda_weighted*weighted_delta
         
         # 5. 添加约束条件
-        M = 10000  # 大M常数
+        M = 2*user_budget  # 大M常数
         
         # 5.1 预算约束
         total_cost = pulp.lpSum([
@@ -272,7 +317,7 @@ def optimize_product_purchase(
             for supplier_id in suppliers:
                 supplier_products = [p for p in product_list if p.get('supplier_id') == supplier_id]
                 if supplier_products:
-                    min_order_value = supplier_products[0].get('supplier_movv', 0)
+                    min_order_value = supplier_products[0].get('supplier_mov', 0)
                     if min_order_value > 0:
                         supplier_total_value = pulp.lpSum([
                             p['product_cost'] * x_vars[p['product_id']] 
@@ -290,11 +335,53 @@ def optimize_product_purchase(
                             model += z_vars[product['product_id']] <= supplier_vars[supplier_id], \
                                     f"Product_Supplier_Link_{product['product_id']}_{supplier_id}"
         
-        # 6. 求解模型
+        # 6.1 商品上下限约束，使商品的占比不偏离预期太多
+        for p in product_list:
+            product_id = p['product_id']
+            expected_ratio = p['product_weight']# / sum(prod['product_weight'] for prod in product_list)
+            expected_cost = min(expected_ratio * user_budget,p["spend_upper_bound"])
+            actual_cost = p['product_cost'] * x_vars[product_id]
+
+            if p['must_buy']:
+                # 必买商品，需要严格遵守上下限的规定
+                model += actual_cost <= p['spend_upper_bound']
+                model += actual_cost >= p['spend_lower_bound']
+            else:
+                # 非必买商品，只要遵守上限即可
+                model += actual_cost <= p['spend_upper_bound']
+            # 如果没有上下限约束，允许实际成本在预期成本的±20%范围内波动
+            #if p['spend_upper_bound'] is None and p['spend_lower_bound'] is None:
+            # if expected_cost > 1000:
+            #     if p['product_cost'] >= 400:
+            #         model += actual_cost >= (expected_cost - p['product_cost']*0.5)
+            #         model += actual_cost <= (expected_cost + p['product_cost']*0.5)
+            #     else:
+            #         model += actual_cost >= 0.8 * expected_cost
+            #         model += actual_cost <= 1.2 * expected_cost
+            # else:
+            #     if p['product_cost'] > 100:
+            #         model += actual_cost >= (expected_cost - p['product_cost'])
+            #         model += actual_cost <= (expected_cost + p['product_cost'])
+            #     else:
+            #         model += actual_cost <= (expected_cost + 100)
+                    # 不设下限，允许为0购买量，因为必买的商品已经在上面做过约束了
+
+            # 如果有上下限约束，严格按照上下限来
+            # else:
+            #     if p['spend_upper_bound'] is not None:#有上限要求一律按照上限要求执行
+            #         model += actual_cost <= p['spend_upper_bound']
+            #     if p['spend_lower_bound'] is not None and p['must_buy']:#有下限要求且是必买商品一律按照下限要求执行
+            #         model += actual_cost >= p['spend_lower_bound']
+
+        
+        
+
+
+        # 8. 求解模型
         solver = pulp.PULP_CBC_CMD(msg=False, timeLimit=30)
         status = model.solve(solver)
         
-        # 7. 处理求解结果
+        # 9. 处理求解结果
         if status == pulp.LpStatusOptimal:
             return True, _format_optimization_result(model, product_list, x_vars, user_budget)
         elif status == pulp.LpStatusInfeasible:
@@ -302,9 +389,9 @@ def optimize_product_purchase(
             must_buy_cost = sum(p['product_cost'] * p.get('product_moq', 1) 
                               for p in must_buy_products)
             if must_buy_cost > user_budget:
-                return False, f"无可行解：必须购买商品的最低成本{must_buy_cost}超过预算{user_budget}, 可以通过再次调用本工具并降低必买商品的数目解决此问题。"
+                return False, f"必须购买的商品的数目过多，必须购买商品的最低成本{must_buy_cost}超过预算{user_budget}。"
             else:
-                return False, "无可行解：约束条件无法同时满足, 可以通过再次调用本工具并降低必买商品的数目解决此问题。"
+                return False, "无可行解：约束条件无法同时满足。"
         elif status == pulp.LpStatusUnbounded:
             return False, "问题无界：目标函数可以无限优化"
         else:
@@ -331,7 +418,20 @@ def format_optimization_result(result_dict):
         
         # 汇总信息
         summary = result_dict['summary']
-        text_output.append("采购方案优化结果")
+        utilization = round(summary['budget_utilization'],2)
+        
+        # 预算利用率警告（仍在开头显示，但只显示简短提示）
+        # if utilization < 70:
+        #     text_output.append("⚠️  重要通知：预算利用度不足70%")
+        #     text_output.append("=" * 50)
+        #     text_output.append("由于预算利用度不足70%，本方案不得通过。")
+        #     text_output.append("建议采取以下改进措施：")
+        #     text_output.append("1. 加入新的商品以提升预算利用率")
+        #     text_output.append("2. 在符合用户要求的情况下提升商品购买金额上限")
+        #     text_output.append("3. 重新调整商品采购组合以优化预算分配")
+        #     text_output.append("")
+        
+        text_output.append("采购方案设计")
         text_output.append("=" * 40)
         text_output.append(f"总预算: ¥{summary['budget']:,.2f}")
         text_output.append(f"总采购成本: ¥{summary['total_cost']:,.2f}")
@@ -368,24 +468,65 @@ def format_optimization_result(result_dict):
         text_output.append(f"起送量要求满足: {moq_status}")
         
         # 方案评价
-        utilization = summary['budget_utilization']
         if utilization >= 95:
             rating = "优秀"
         elif utilization >= 85:
             rating = "良好"
-        else:
+        elif utilization >= 50:
             rating = "一般"
+        else:
+            rating = "不合格，预算利用率低于50%的下限"
         
         text_output.append("")
-        text_output.append(f"方案评价: {rating} (预算利用率{utilization}%)")
+        text_output.append(f"方案评价: {rating} (预算利用率{utilization}%）")
+        # 改进建议移到方案评价之后
+        if utilization < 50:
+            text_output.append("")
+            text_output.append("💡 改进建议:")
+            text_output.append("-" * 20)
+            text_output.append("• 考虑增加高权重商品的采购数量")
+            text_output.append("• 引入新的符合用户需求的商品到采购方案（推荐）")
+            text_output.append("• 调整商品权重分配以优化预算使用")
+            text_output.append("• 检查是否存在不必要的采购限制条件")
         
         return "\n".join(text_output)
         
     except Exception as e:
         return f"格式化过程中发生错误: {str(e)}"
+
+
+def normalize_product_weights(plan_dict):
+    """
+    对每个方案内的商品product_weight进行归一化，使每个方案内的权重之和为1
     
+    Args:
+        plan_dict: 包含商品方案数据的字典
+        
+    Returns:
+        dict: 归一化后的字典
+    """
+    # 深拷贝原始字典，避免修改原数据
+    import copy
+    normalized_dict = copy.deepcopy(plan_dict)
+    
+    # 遍历每个方案
+    for plan in normalized_dict["content"]:
+        # 提取当前方案中所有商品的权重
+        weights = [product["product_weight"] for product in plan["product"]]
+        
+        # 计算权重总和
+        total_weight = sum(weights)
+        
+        # 对每个商品的权重进行归一化
+        for product in plan["product"]:
+            product["product_weight"] = round(product["product_weight"] / total_weight,3)
+    
+    return normalized_dict
+
+#方案优化函数，输入为方案字典，输出为优化后的方案文本
 async def optimal_order_plan_scripts(plan_dict):
-    # plan_dict = {"content":[{"product_plan":"商品方案名称一","user_budget":2000,"advantage":"商品方案名称一的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":True},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":1,"must_buy":True},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":0.5,"product_cost":1,"must_buy":True}]},{"product_plan":"商品方案名称二","user_budget":1000,"advantage":"商品方案名称二的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":False},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":0.2,"must_buy":True},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":1,"product_cost":1,"must_buy":True}]}]}
+    # plan_dict = {"content":[{"product_plan":"商品方案名称一","user_budget":2000,"advantage":"商品方案名称一的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]},{"product_plan":"商品方案名称二","user_budget":1000,"advantage":"商品方案名称二的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":False,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":0.2,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":1,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]}]}
+    
     try:
         #首先检查plan_dict是否满足要求
         valid_result,reason = validate_product_schema(plan_dict)
@@ -394,6 +535,7 @@ async def optimal_order_plan_scripts(plan_dict):
             return f'检查发现工具的参数错误，错误原因：{reason}'
         
         else:
+            plan_dict = normalize_product_weights(plan_dict)
             product_data = pd.read_csv(CONFIG["database_path"])
             real_product_ids = product_data['商品id'].tolist()
             product_ids = [product["product_id"] 
@@ -422,8 +564,25 @@ async def optimal_order_plan_scripts(plan_dict):
                         # 新增字段
                         product['product_commission'] = commission_dict[pid]
                         product['supplier_id'] = supplier_dict[pid]
-                        product['supplier_movv'] = mov_dict[pid]
+                        product['supplier_mov'] = mov_dict[pid]
                         product['product_moq'] = moq_dict[pid]
+                        if product['spend_upper_bound'] is None:
+                            product['spend_upper_bound'] = plan['user_budget']
+                        if product['spend_lower_bound'] is None:
+                            product['spend_lower_bound'] = 0
+                
+                #检查每个方案中，商品的上限价格相加是否超过总预算的70%，并统一返回是哪些方案的总预算利用率不足
+                insufficient_budget_plans = []
+                for plan in plan_list:
+                    total_upper_bound = sum([product['spend_upper_bound'] for product in plan['product'] if product['must_buy']])
+                    if total_upper_bound < 0.5 * plan['user_budget']:
+                        insufficient_budget_plans.append(plan['product_plan'])
+                
+
+                if insufficient_budget_plans:
+                    return_text = '注意，发现以下方案中，每个必买商品的商品级别的预算上限总和不足以覆盖用户预算的50%，可能导致无法充分利用预算：' + '，'.join(['《' + plan + '》' for plan in insufficient_budget_plans]) + '。建议提升符合用户需求的必买商品的数目，或者引入新的符合用户需求的商品，或者提升这些方案中每个商品的商品级别的预算上限后再次尝试调用本工具进行优化求解！\n\n'
+                    return return_text
+
                 
 
                 #开始优化算法
@@ -442,18 +601,25 @@ async def optimal_order_plan_scripts(plan_dict):
                             plan_b['product'][i]['must_buy'] = False
                         success,optimal_plan_b=optimize_product_purchase(plan_b["product"], plan_b["user_budget"])
                         if not success:
-                            optimal_report += "\n" + optimal_plan + "\n\n"
+                            optimal_report += "\n" + optimal_plan + "\n\n"#真的成不了，那就原模原样告知之前的报错
                         else:
-                            optimal_report += f"\n本方案无法给出，原因为{optimal_plan}\n这里尝试给出一个备选方案，你可以参考是否使用：\n" + format_optimization_result(optimal_plan_b) + "\n\n"
+                            # if "不合格，预算利用率低于" in format_optimization_result(optimal_plan_b):
+                            #     optimal_report += "\n本方案无法给出，原因为预算利用率低于70%的下限。\n\n你需要增多必买的商品或者提升每个商品的预算上下限后再次尝试调用本工具进行优化求解！\n"
+                            # else:
+                            optimal_report += f"\n由于{optimal_plan}，求解出现故障。\n不过，这里尝试给出一个备选方案，如果满足用户需求的话可以直接使用\n" + format_optimization_result(optimal_plan_b) + "\n\n"
+                            #optimal_report += format_optimization_result(optimal_plan_b)+ "\n\n"
                     else:
                         optimal_plan_text = format_optimization_result(optimal_plan)
                         optimal_report += "\n" + optimal_plan_text + "\n\n"
-                
-                if not all(successes):
-                    optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。
 
-                特别注意！发现有方案未满足约束条件！之后如果不能接受备选方案，则可以按照以下过程操作！
-                可以通过调整optimal_order_plan工具参数中商品的"must_buy"必买条件重新尝试一次！可以只必买方案中的核心商品，对于不重要的商品设置为选买（False）！本工具之所以告知某个方案无法给出结果，预算少只是一方面，另一方面，很可能是因为必买的商品太多了。你需要竭尽全力保证每一种方案都可以给出一种可下单的结果！哪怕这个方案不如预期的那么好！'''
+
+                if not all(successes):
+                    optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。'''
+
+                # 特别注意！如果预算利用度不足，可按照方案后的建议进行调整。
+                # 如果发现有方案未满足约束条件且不能接受备选方案，则可以按照以下过程操作！
+                # 可以通过调整optimal_order_plan工具参数中商品的"product_weight"比例、商品级别的购买预算上下限以及"must_buy"必买条件重新尝试一次！可以只必买方案中的用户需要的核心商品，对于不重要的商品"must_buy"设置为选买（False）！比如用户需要牛奶和方便面，而此时出现未满足约束条件的问题，则可以可以把方便面中的核心产品设置为True，牛奶中的核心产品设置为True，其它非核心产品设置为False，再次调用optimal_order_plan工具进行优化求解！不可以顾此失彼，只把方便面设置为True，而牛奶全设置为False了。
+                # 如果接受备选方案，并且备选方案和用户的需求并不完全对齐，比如用户需要方便面和牛奶，备选方案只提供了牛奶，则最终形成方案时需要和用户解释！'''
                 else:
                     optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。'''
                 
@@ -478,10 +644,10 @@ async def optimal_order_plan_scripts(plan_dict):
 # 回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
 
 
+# aaa = '''{\"content\":[\n{\n\"product_plan\":\"主流均衡组合\",\n\"user_budget\":800,\n\"advantage\":\"经典大品牌，口味均衡，适合团体采购。\",\n\"product\":[\n{\"product_id\":639,\"product_name\":\"康师傅红烧牛肉面 105g×5袋（红烧牛肉味）\",\"product_weight\":0.2,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":10,\"must_buy\":true},\n{\"product_id\":1296,\"product_name\":\"统一老坛酸菜面 121g×5袋（老坛酸菜味）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":13,\"must_buy\":true},\n{\"product_id\":109,\"product_name\":\"今麦郎一袋半 150g×24袋（海鲜味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":35,\"must_buy\":false},\n{\"product_id\":332,\"product_name\":\"可口可乐 500ml×24瓶（零度）\",\"product_weight\":0.17,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":30,\"must_buy\":true},\n{\"product_id\":1641,\"product_name\":\"雪碧柠檬味 500ml×24瓶（柠檬味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":24,\"must_buy\":false},\n{\"product_id\":1345,\"product_name\":\"美年达橙味 600ml×12瓶（橙味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":25,\"must_buy\":false}\n]\n},\n{\n\"product_plan\":\"经济实惠组合\",\n\"user_budget\":800,\n\"advantage\":\"性价比高，cover主流基本口味，用量充足。\",\n\"product\":[\n{\"product_id\":1228,\"product_name\":\"白象大骨面 110g×5袋（原汁猪骨味）\",\"product_weight\":0.2,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":10,\"must_buy\":true},\n{\"product_id\":230,\"product_name\":\"出前一丁麻油味 100g×5包（麻油味）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":15,\"must_buy\":true},\n{\"product_id\":1419,\"product_name\":\"芬达橙味 500ml×24瓶（橙味）\",\"product_weight\":0.2,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":27,\"must_buy\":true},\n{\"product_id\":609,\"product_name\":\"崂山可乐 500ml×12瓶（经典）\",\"product_weight\":0.17,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":16,\"must_buy\":false},\n{\"product_id\":252,\"product_name\":\"北冰洋汽水 330ml×12罐（橙味）\",\"product_weight\":0.13,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":17,\"must_buy\":false},\n{\"product_id\":101,\"product_name\":\"今麦郎一袋半 150g×24袋（香辣牛肉味）\",\"product_weight\":0.12,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":31,\"must_buy\":false}\n]\n},\n{\n\"product_plan\":\"口味多样组合\",\n\"user_budget\":800,\n\"advantage\":\"多品牌、丰富口味随心选，满足多样需求。\",\n\"product\":[\n{\"product_id\":793,\"product_name\":\"日清合味道海鲜杯 76g×12杯（咖喱海鲜风味）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":30,\"must_buy\":true},\n{\"product_id\":203,\"product_name\":\"养养牌冬阴功面 60g×5袋（酸辣虾味）\",\"product_weight\":0.17,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":14,\"must_buy\":true},\n{\"product_id\":1344,\"product_name\":\"美年达橙味 600ml×12瓶（苹果味）\",\"product_weight\":0.19,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":22,\"must_buy\":true},\n{\"product_id\":924,\"product_name\":\"汉口二厂汽水 275ml×6瓶（荔枝汽水）\",\"product_weight\":0.13,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":12,\"must_buy\":false},\n{\"product_id\":1643,\"product_name\":\"雪碧柠檬味 500ml×24瓶（无糖）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":24,\"must_buy\":false},\n{\"product_id\":775,\"product_name\":\"日清UFO炒面 130g×6碗（铁板牛肉味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":23,\"must_buy\":false}\n]\n}\n]}'''
 
-
-
-
-
+# import asyncio
+# bbb = json.loads(aaa)
+# ccc = asyncio.run(optimal_order_plan_scripts(bbb))
 
 

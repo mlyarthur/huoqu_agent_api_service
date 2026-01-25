@@ -28,8 +28,8 @@ async def find_products_in_second_category_scripts(
     try:
         # 处理ID数量限制
         if len(category_ids) > max_search_num:
-            category_ids = random.sample(category_ids, max_search_num)
-            out_of_limit_prompt = f"注意：超过{max_search_num}个类别限制，随机选择其中{max_search_num}个类别查询\n"
+            category_ids = category_ids[:max_search_num]
+            out_of_limit_prompt = f"注意：超过{max_search_num}个类别限制，选择其中前{max_search_num}个类别{category_ids}进行查询，如果需要全面查询，则请在下一次调用工具时进一步查询！\n"
         
         # 读取数据
         product_data = pd.read_csv(CONFIG["database_path"])
