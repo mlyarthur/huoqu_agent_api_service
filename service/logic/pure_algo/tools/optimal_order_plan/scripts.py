@@ -468,10 +468,10 @@ def format_optimization_result(result_dict):
         text_output.append(f"起送量要求满足: {moq_status}")
         
         # 方案评价
-        if utilization >= 95:
+        if utilization >= 90:
             rating = "优秀"
-        elif utilization >= 85:
-            rating = "良好"
+        elif utilization >= 70:
+            rating = "优秀"
         elif utilization >= 50:
             rating = "一般"
         else:
@@ -571,10 +571,10 @@ async def optimal_order_plan_scripts(plan_dict):
                         if product['spend_lower_bound'] is None:
                             product['spend_lower_bound'] = 0
                 
-                #检查每个方案中，商品的上限价格相加是否超过总预算的70%，并统一返回是哪些方案的总预算利用率不足
+                #检查每个方案中，商品的上限价格相加是否超过总预算的50%，并统一返回是哪些方案的总预算利用率不足
                 insufficient_budget_plans = []
                 for plan in plan_list:
-                    total_upper_bound = sum([product['spend_upper_bound'] for product in plan['product'] if product['must_buy']])
+                    total_upper_bound = sum([product['spend_upper_bound'] for product in plan['product']])
                     if total_upper_bound < 0.5 * plan['user_budget']:
                         insufficient_budget_plans.append(plan['product_plan'])
                 
@@ -595,6 +595,11 @@ async def optimal_order_plan_scripts(plan_dict):
                     success,optimal_plan=optimize_product_purchase(plan["product"], plan["user_budget"])
                     successes.append(success)
                     if not success:
+
+                        # # 不成功则直接不返回方案，直接报错的策略
+                        # optimal_report += "\n" + optimal_plan + "\n\n"
+
+                        #不成功则尝试备用方案策略:
                         #如果不成功，则尝试把所有必买的True变成False看能不能成，还不能成说明真的成不了
                         plan_b = plan.copy()
                         for i in range(len(plan_b['product'])):
@@ -644,9 +649,12 @@ async def optimal_order_plan_scripts(plan_dict):
 # 回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
 
 
-# aaa = '''{\"content\":[\n{\n\"product_plan\":\"主流均衡组合\",\n\"user_budget\":800,\n\"advantage\":\"经典大品牌，口味均衡，适合团体采购。\",\n\"product\":[\n{\"product_id\":639,\"product_name\":\"康师傅红烧牛肉面 105g×5袋（红烧牛肉味）\",\"product_weight\":0.2,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":10,\"must_buy\":true},\n{\"product_id\":1296,\"product_name\":\"统一老坛酸菜面 121g×5袋（老坛酸菜味）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":13,\"must_buy\":true},\n{\"product_id\":109,\"product_name\":\"今麦郎一袋半 150g×24袋（海鲜味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":35,\"must_buy\":false},\n{\"product_id\":332,\"product_name\":\"可口可乐 500ml×24瓶（零度）\",\"product_weight\":0.17,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":30,\"must_buy\":true},\n{\"product_id\":1641,\"product_name\":\"雪碧柠檬味 500ml×24瓶（柠檬味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":24,\"must_buy\":false},\n{\"product_id\":1345,\"product_name\":\"美年达橙味 600ml×12瓶（橙味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":25,\"must_buy\":false}\n]\n},\n{\n\"product_plan\":\"经济实惠组合\",\n\"user_budget\":800,\n\"advantage\":\"性价比高，cover主流基本口味，用量充足。\",\n\"product\":[\n{\"product_id\":1228,\"product_name\":\"白象大骨面 110g×5袋（原汁猪骨味）\",\"product_weight\":0.2,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":10,\"must_buy\":true},\n{\"product_id\":230,\"product_name\":\"出前一丁麻油味 100g×5包（麻油味）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":15,\"must_buy\":true},\n{\"product_id\":1419,\"product_name\":\"芬达橙味 500ml×24瓶（橙味）\",\"product_weight\":0.2,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":27,\"must_buy\":true},\n{\"product_id\":609,\"product_name\":\"崂山可乐 500ml×12瓶（经典）\",\"product_weight\":0.17,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":16,\"must_buy\":false},\n{\"product_id\":252,\"product_name\":\"北冰洋汽水 330ml×12罐（橙味）\",\"product_weight\":0.13,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":17,\"must_buy\":false},\n{\"product_id\":101,\"product_name\":\"今麦郎一袋半 150g×24袋（香辣牛肉味）\",\"product_weight\":0.12,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":31,\"must_buy\":false}\n]\n},\n{\n\"product_plan\":\"口味多样组合\",\n\"user_budget\":800,\n\"advantage\":\"多品牌、丰富口味随心选，满足多样需求。\",\n\"product\":[\n{\"product_id\":793,\"product_name\":\"日清合味道海鲜杯 76g×12杯（咖喱海鲜风味）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":30,\"must_buy\":true},\n{\"product_id\":203,\"product_name\":\"养养牌冬阴功面 60g×5袋（酸辣虾味）\",\"product_weight\":0.17,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":14,\"must_buy\":true},\n{\"product_id\":1344,\"product_name\":\"美年达橙味 600ml×12瓶（苹果味）\",\"product_weight\":0.19,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":22,\"must_buy\":true},\n{\"product_id\":924,\"product_name\":\"汉口二厂汽水 275ml×6瓶（荔枝汽水）\",\"product_weight\":0.13,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":12,\"must_buy\":false},\n{\"product_id\":1643,\"product_name\":\"雪碧柠檬味 500ml×24瓶（无糖）\",\"product_weight\":0.18,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":24,\"must_buy\":false},\n{\"product_id\":775,\"product_name\":\"日清UFO炒面 130g×6碗（铁板牛肉味）\",\"product_weight\":0.15,\"spend_upper_bound\":null,\"spend_lower_bound\":0,\"product_cost\":23,\"must_buy\":false}\n]\n}\n]}'''
+# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":"均衡型搭配方案","user_budget":600,"advantage":"牛奶与方便面比例均衡，适合老年人综合性需求，营养与主食兼顾。","product":[{"product_id":117,"product_name":"伊利纯牛奶 250ml×24盒（全脂）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":43,"must_buy":true},{"product_id":1233,"product_name":"白象大骨面 110g×5袋（原汁猪骨味）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":9,"must_buy":true}]},{"product_plan":"牛奶偏重方案","user_budget":600,"advantage":"主打营养补充，奶饮比例高，适合营养需求高的老年群体。","product":[{"product_id":119,"product_name":"伊利纯牛奶 250ml×24盒（低脂）","product_weight":0.7,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":38,"must_buy":true},{"product_id":1579,"product_name":"金典纯牛奶 250ml×12盒（全脂）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":47,"must_buy":true},{"product_id":640,"product_name":"康师傅红烧牛肉面 105g×5袋","product_weight":0.3,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":12,"must_buy":false}]},{"product_plan":"方便面偏重方案","user_budget":600,"advantage":"以多样化方便面为主，满足口味多样化，提升饮食品种选择。","product":[{"product_id":933,"product_name":"汤达人罗宋汤面 130g×5袋","product_weight":0.7,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":13,"must_buy":true},{"product_id":1227,"product_name":"白象大骨面 110g×5袋（香辣猪骨味）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":10,"must_buy":true},{"product_id":21,"product_name":"三元纯牛奶 250ml×24盒（全脂）","product_weight":0.2,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":45,"must_buy":false}]}]}</|tool_call_end|>'''
 
 # import asyncio
+# import re
+# pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+# match = re.search(pattern, aaa.strip(), re.DOTALL)
 # bbb = json.loads(aaa)
 # ccc = asyncio.run(optimal_order_plan_scripts(bbb))
 
