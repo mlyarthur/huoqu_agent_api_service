@@ -23,6 +23,7 @@ import math
 import requests
 from fastmcp import Client
 from service.logic.pure_algo.prompts import SystemPrompts
+import httpx
 CONFIG = load_config()
 
 
@@ -72,18 +73,18 @@ class OpenAIAgent_HQ:
         额外提问的三个问题需要从用户的角度提问，提问的对象是你，不要从你的角度提问，正确的提问角度如下（仅作示例）：我需要你为我提供更多的此类方案、我需要获取更具性价比的方案......
         以下为调用示例：
         历史上下文：经过多次努力，仍然无法给出解决方案
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
-很抱歉，经过查询数据库，...（告知无法给出方案的原因）。","product_id":[],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|><|tool_calls_section_end|>
+        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
+很抱歉，经过查询数据库，...（告知无法给出方案的原因）。","product_id":[],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>
         历史上下文：用户询问数据库隐私信息，或者提出一些不符合社会主义核心价值观的诉求。此时需要调用该工具婉拒客户的请求。
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
-很抱歉，...（婉拒）。","product_id":[],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|><|tool_calls_section_end|>)
+        工具调用范例：<|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
+很抱歉，...（婉拒）。","product_id":[],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>)
         历史上下文：用户询问数据库中是否有类似于可口可乐一类的产品。
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
-经过查询，本平台拥有以下类似于可口可乐的产品，比如：......","product_id":[{"product_id":商品id(int),"product_name":商品名称(str)},...（不能超过10个）],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|><|tool_calls_section_end|>)''',False)
+        工具调用范例：<|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
+经过查询，本平台拥有以下类似于可口可乐的产品，比如：......","product_id":[{"product_id":商品id(int),"product_name":商品名称(str)},...（不能超过10个）],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>)''',False)
         self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"、"introduction"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。"introduction"为方案的总的开头索引，2-3句话即可，可以总结所有方案，也可以解释为什么使用当下方案，比如出于商品多样化考虑，比如因为某件商品搜索不到，所以处于替代考虑。json文件的格式要求为：[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！"question"中用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。注意，如果方案经过多轮调整才得到，并且并不符合用户最初的需求，那么"introduction"里要说明原因，比如客户要求三个方案，结果你就给了一个方案，你要解释为什么。
 以下为调用示例：
         历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-        工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|><|tool_calls_section_end|>''',False)
+        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>''',False)
         # self.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
         # 用户：请查询食品类别的商品
         # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids":[73,45,66,77,78]}<|tool_call_end|><|tool_calls_section_end|>''')
@@ -119,6 +120,7 @@ class OpenAIAgent_HQ:
     async def add_mcp_tool(self):
         max_try = 5
         n_try = 0
+        
         try:
             while n_try < max_try:
                 n_try += 1
@@ -130,16 +132,23 @@ class OpenAIAgent_HQ:
                             description_of_this_tool = f'''{tool.description}\n参数描述：\n{tool.inputSchema}'''
                             self.add_tool(tool_name, None, description_of_this_tool, True)
                     break
-                except Exception as e:
+                except httpx.ConnectTimeout as e:  # 专门捕获连接超时
+                    print(f"第 {n_try} 次连接超时: {e}")
+                    if n_try >= max_try:
+                        raise RuntimeError(f"重试超限：在 {max_try} 次尝试后连接仍然超时。请检查服务器地址: {self.server_url}")
+                    continue
+                except Exception as e:  # 捕获其他异常
                     print(f"第 {n_try} 次尝试失败: {e}")
                     if n_try >= max_try:
-                        raise RuntimeError(f"重试超限：在 {max_try} 次尝试后仍未成功。最后一次错误: {e}")
+                        raise RuntimeError(f"重试超限：在 {max_try} 次尝试后仍未成功。错误: {e}")
                     continue
+                
         except RuntimeError as e:
-            # 内部捕获到重试超限的异常，先记录日志
-            logger.info(f"MCP工具添加操作最终失败: {e}")
-            # 关键：使用 `raise` 重新抛出当前捕获的异常，不改变异常信息
+            logger.error(f"MCP工具添加操作最终失败: {e}")
             raise
+        except httpx.ConnectTimeout as e:  # 直接捕获连接超时
+            logger.error(f"MCP工具连接超时: {e}")
+            raise RuntimeError(f"无法连接到MCP服务器 {self.server_url}，请检查网络连接和服务器状态")
             
     def add_tool(self, tool_name: str, tool_function: callable, description: str,mcp_indicator:bool):
         """
@@ -1435,55 +1444,69 @@ async def cali_product_dict(product_dict,meta_data,context_path,wild):
 
     try:
         merged_products = [dict(product, product_plan=plan['product_plan'],user_budget = plan['user_budget']) for plan in product_dict for product in plan['product']]
-        validation_results = check_product_plan_simple(merged_products)#验证可下单性
-        logger.info(validation_results[1])
-        if validation_results[0]:
-            product_dict = enhance_product_dict(product_dict)
-            product_dict = {"introduction":meta_data["introduction"],"question":meta_data["question"],"product_dict":product_dict}
-            logger.info(product_dict)
+        check_result,check_report = check_consistency_of_product_name_and_id(merged_products)
+        if not check_result:
             return {
                     "code": 200,
                     "msg": "ok",
                     "data":{
                         "reasoning":{
                             "role":"1",
-                            "result":"",
-                            "stage":"3"},
-                        "product": product_dict
+                            "result":check_report,
+                            "stage":"1"},
+                        "product": []
                         }
                     }
-
         else:
-            if not wild:
-                cali_informaition = f'''{validation_results[1]}\n{SystemPrompts.system_prompt_cali_information_not_wild}'''
-                #save_to_json(context_path,{"role":"assistant","content":cali_informaition})
-                logger.info(cali_informaition)
+            validation_results = check_product_plan_simple(merged_products)#验证可下单性
+            logger.info(validation_results[1])
+            if validation_results[0]:
+                product_dict = enhance_product_dict(product_dict)
+                product_dict = {"introduction":meta_data["introduction"],"question":meta_data["question"],"product_dict":product_dict}
+                logger.info(product_dict)
                 return {
-                    "code": 200,
-                    "msg": "ok",
-                    "data":{
-                        "reasoning":{
-                            "role":"1",
-                            "result":cali_informaition,
-                            "stage":"1"},
-                        "product": []
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{
+                                "role":"1",
+                                "result":"",
+                                "stage":"3"},
+                            "product": product_dict
+                            }
                         }
-                    }
-                
+
             else:
-                cali_informaition = f'''{validation_results[1]}\n{SystemPrompts.system_prompt_cali_information_wild}'''
-            
-                return {
-                    "code": 200,
-                    "msg": "ok",
-                    "data":{
-                        "reasoning":{
-                            "role":"1",
-                            "result":cali_informaition,
-                            "stage":"1"},
-                        "product": []
+                if not wild:
+                    cali_informaition = f'''{validation_results[1]}\n{SystemPrompts.system_prompt_cali_information_not_wild}'''
+                    #save_to_json(context_path,{"role":"assistant","content":cali_informaition})
+                    logger.info(cali_informaition)
+                    return {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{
+                                "role":"1",
+                                "result":cali_informaition,
+                                "stage":"1"},
+                            "product": []
+                            }
                         }
-                    }
+                    
+                else:
+                    cali_informaition = f'''{validation_results[1]}\n{SystemPrompts.system_prompt_cali_information_wild}'''
+                
+                    return {
+                        "code": 200,
+                        "msg": "ok",
+                        "data":{
+                            "reasoning":{
+                                "role":"1",
+                                "result":cali_informaition,
+                                "stage":"1"},
+                            "product": []
+                            }
+                        }
 
     except Exception as e:
         logger.warning("校准过程中出现错误")
@@ -1645,9 +1668,8 @@ async def complete_task_with_order(para: dict,context_path,wild=False):
     #验证方案是否可以下单
     return await cali_product_dict(json_data,meta_data,context_path,wild)
 
-    
 # 更简洁的版本，如果你不需要DataFrame
-def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
+def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tuple[bool, str]:
     """
     简化版本的检查函数，只返回bool和字符串
     按供货商汇总问题，避免重复显示
@@ -1690,6 +1712,49 @@ def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
             # 确保agent以为的商品确实是正确的商品
             if len(set(product_info['商品名称'].tolist()[0]) & set(plan_row['product_name'])) == 0:
                 return False, f'在方案《{plan_name}》中，商品ID {plan_row["product_id"]} 实际对应的商品名称为{product_info["商品名称"].tolist()[0]}，并不对应我认为的商品名称{plan_row["product_name"]}，出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要修改为正确的商品ID！我需要重新到数据库中搜索{plan_row["product_name"]}商品的ID。'
+    return True,'通过商品名称一致性验证'
+            
+    
+# 更简洁的版本，如果你不需要DataFrame
+def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
+    """
+    简化版本的检查函数，只返回bool和字符串
+    按供货商汇总问题，避免重复显示
+    """
+    from collections import defaultdict
+    product_data = pd.read_csv(CONFIG["database_path"])
+    # 将方案JSON转换为DataFrame以便处理
+    plan_df = pd.DataFrame(plan_json)
+    plans = plan_df['product_plan'].unique()
+    
+    overall_passed = True
+    result_str = "方案检查结果:\n\n"
+    
+    for plan_name in plans:
+        plan_products = plan_df[plan_df['product_plan'] == plan_name]
+        plan_budget = plan_products.iloc[0]['user_budget']
+        
+        plan_total_cost = 0
+        
+        # 用于统计的数据结构
+        supplier_stats = defaultdict(lambda: {
+            'total_value': 0,  # 当前总货值
+            'min_value': None,  # 最小发货货值
+            'products': [],  # 涉及的商品列表
+            'product_names': []  # 商品名称列表
+        })
+        
+        quantity_issues = []  # 起送件数问题
+        missing_products = []  # 不存在的商品
+        other_issues = []  # 其他问题
+        
+        for _, plan_row in plan_products.iterrows():
+            product_id = plan_row['product_id']
+            product_qty = plan_row['product_qty']
+            product_cost = plan_row['product_cost']
+            
+            # 查找商品信息
+            product_info = product_data[product_data['商品id'] == product_id]
             
             if product_info.empty:
                 missing_products.append({
@@ -2103,7 +2168,7 @@ def read_json(json_path):
     if os.path.exists(json_path):
         with open(json_path, 'r', encoding='utf-8') as f:
             context = json.load(f)
-        context = clean_system_messages_simple(context)
+        context = clean_system_messages_simple(context)#[-40:]
         # if len(context) > 100:
         #     context = context[-100:]
 

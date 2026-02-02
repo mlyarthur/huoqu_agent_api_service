@@ -8,6 +8,7 @@ CONFIG = load_config()
 from find_products_in_second_category.scripts import find_products_in_second_category_scripts
 from search_key_word_in_products.scripts import search_key_word_in_products_scripts
 from optimal_order_plan.scripts import optimal_order_plan_scripts
+import time
 
 # 创建 MCP 服务器实例
 mcp = FastMCP("ProductCatalog")
@@ -37,7 +38,6 @@ async def find_products_in_second_category(
         Field(description="二级分类ID列表，最多支持10个ID")
     ]
 ) -> str:
-
     try:
         output = await find_products_in_second_category_scripts(category_ids)
         return output

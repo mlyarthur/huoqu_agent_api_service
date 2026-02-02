@@ -61,6 +61,8 @@ async def incremental_summary(salesman_id):
                 messages.append({'role':'system','content':SystemPrompts.system_prompt_incremental_summary})
                 summary = await _call_openai_api(messages)
                 summary = "以下为对话历史信息：\n" + summary
+                with open(context_path, 'r', encoding='utf-8') as f:
+                    context = json.load(f)
                 context[:user_indice_of_k_nearest] = [{'role':'user','content':summary,'position':'summary','tool_use':None,'tool_use_success':None,"longitude":None,"latitude":None},{'role':'assistant','content':'好的，我将记住这些历史信息。','position':'response','tool_use':None,'tool_use_success':None,"longitude":None,"latitude":None}]            
                 with open(context_path, 'w', encoding='utf-8') as f:
                     json.dump(context, f, indent=4, ensure_ascii=False)
