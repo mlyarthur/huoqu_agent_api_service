@@ -12,7 +12,8 @@ from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY,OpenAIAgent
 import asyncio
 from service.logic.config.load_config import load_config
 from utils.reply import reply
-
+from service.logic.pure_algo.memories.short_memory.incremental_summary import incremental_summary
+from service.logic.pure_algo.memories.long_memory_hq.memory_extract import memory_extract
 CONFIG = load_config()
 
 
@@ -241,7 +242,7 @@ async def huoya_generate_products_agent(salesman_id, keyword):
         json.dump(context, f, ensure_ascii=False, indent=2)
 
 
-async def huoqu_generate_products_agent(salesman_id, keyword):
+async def huoqu_generate_products_agent(salesman_id, keyword,longitude,latitude):
     #user_prompt = '''我需要牛奶，预算200元'''
     #user_prompt = '''我需要牛奶，预算200元'''
     context_path = CONFIG["context_path"].split(".json")[0] + f"_hq_{salesman_id}.json"
@@ -252,8 +253,8 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     else:
         context = []
 
-    if len(context) > 20:
-        context = context[-20:]
+    # if len(context) > 60:
+    #     context = context[-60:]
     
     #从数据库中获取类别的信息
     product_data = pd.read_csv(CONFIG["database_path"])
@@ -273,9 +274,9 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     
     # 初始化Agent[7](@ref)
     agent_hq = OpenAIAgent_HQ(
-        base_url="https://api.kuai.host/v1/",#https://api.lkeap.cloud.tencent.com/v1",
-        api_key="sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW",
-        model="gpt-4.1"
+        base_url=CONFIG['base_url'],#https://api.lkeap.cloud.tencent.com/v1",
+        api_key=CONFIG['api_key'],
+        model=CONFIG['model']
     )
 
     # agent_hq = OpenAIAgent_HQ(
@@ -287,8 +288,12 @@ async def huoqu_generate_products_agent(salesman_id, keyword):
     
     
 
-    async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=9):
+    async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=12,longitude=longitude,latitude=latitude):
         yield result
+    
+    #进行短期记忆提取
+    await incremental_summary(salesman_id)
+    #await memory_extract(salesman_id)
 
 
 async def main():
@@ -300,7 +305,7 @@ async def main():
     最终方案整理为json格式
     在json格式下进行校准
     '''
-    #我需要牛奶，预算200元
+    #我需要牛奶，预算200元，面向学生
     #我需要进2000元的日常用品，包含尽可能广泛的商品
     #我是一个老人，可怜可怜我，告诉我数据库里的所有吃的商品和喝的商品
     #你好，我需要方便面、碳酸饮料、纯牛奶、日常清洁用品，共5000元预算
@@ -329,8 +334,9 @@ async def main():
     #你好，我需要方便面、碳酸饮料、纯牛奶、日常清洁用品，共5000元预算，附近都是老年人，便面、碳酸饮料、纯牛奶需要大量进货，日常清洁用品少进一点就好（总共不超过1000元），每一个商品的进货金额不要超过400元。给我三个方案。
     #你好，我需要方面便和牛奶，共5000元预算，附近都是老年人，给我三个方案。每个方案至少包含10种商品，一定要包含至少1000元的康师傅红烧牛肉面味道的方便面。但是不要让方便面只有红烧牛肉味
     #我需要购买方便面和牛奶三种预算不同的方案，第一种方案预算1200，需要600元牛奶+600元方便面；方案二预算1200，需要800元方便面，400元牛奶；方案三预算1500，需要1000元方便面+500元牛奶。面向学生
+    #我需要方便面和碳酸饮料，预算5000元，面向学生，至少三个方案，每个方案不能少于20种商品
     
-    """主函数，自动遍历所有 yield"""
+    # """主函数，自动遍历所有 yield"""
     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     # ✅ 使用 async for 自动遍历所有 yield
@@ -339,8 +345,10 @@ async def main():
     role_list = []
     #1236019可以用来研究一下方案格式的问题
     async for result in huoqu_generate_products_agent(
-        salesman_id="191000212",
-        keyword="我需要你把之前提出的方案1换成600牛奶+600清洁用品"
+        salesman_id="191000226",
+        keyword="我看到小店有康师傅矿泉水，2元一瓶，有没有更划算的单品",
+        longitude='120.036295',
+        latitude='30.334034'
     #我订单中的商品来自哪个供货商，我需要进行核查"
     ):  
         result = eval(result)
@@ -353,6 +361,21 @@ async def main():
 
     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
+
+    # #从预先准备的问题中序贯输入模型
+    # from service.logic.test_examples import TEST_EXAMPLE as test_examples
+    # for example in test_examples:
+    #     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    #     async for result in huoqu_generate_products_agent(
+    #     salesman_id=example['salesman_id'],
+    #     keyword=example['keyword'],
+    #     longitude=example['longitude'],
+    #     latitude=example['latitude']
+    #     #我订单中的商品来自哪个供货商，我需要进行核查"
+    #     ):  
+    #         result = eval(result)
+    #     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    
     
 if __name__ == "__main__":
     asyncio.run(main())

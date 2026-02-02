@@ -29,78 +29,83 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
     # 检查每个方案
     for i, plan in enumerate(data["content"]):
         if not isinstance(plan, dict):
-            return False, f"方案 {i} 必须是字典类型"
+            return False, f"方案 {i+1} 必须是字典类型"
         
         # 检查必需键是否存在
         required_keys = ["product_plan", "user_budget", "advantage", "product"]
         for key in required_keys:
             if key not in plan:
-                return False, f"方案 {i} 缺少必需的键 '{key}'"
+                return False, f"方案 {i+1} 缺少必需的键 '{key}'"
         
         # 检查 product_plan 类型
         if not isinstance(plan["product_plan"], str):
-            return False, f"方案 {i} 的 'product_plan' 必须是字符串类型"
+            return False, f"方案 {i+1} 的 'product_plan' 必须是字符串类型"
         
         # 检查 user_budget 类型
         if not isinstance(plan["user_budget"], int):
-            return False, f"方案 {i} 的 'user_budget' 必须是整数类型"
+            return False, f"方案 {i+1} 的 'user_budget' 必须是整数类型"
         
         # 检查 advantage 类型
         if not isinstance(plan["advantage"], str):
-            return False, f"方案 {i} 的 'advantage' 必须是字符串类型"
+            return False, f"方案 {i+1} 的 'advantage' 必须是字符串类型"
         
         # 检查 product 列表类型
         if not isinstance(plan["product"], list):
-            return False, f"方案 {i} 的 'product' 必须是列表类型"
+            return False, f"方案 {i+1} 的 'product' 必须是列表类型"
+        
+        # 检查有没有重复的product_id
+        all_product_id = [item["product_id"] for item in plan['product']]
+        if len(all_product_id) > len(list(set(all_product_id))):
+            return False, f"方案 {i+1} 的 'product' 中出现重复的商品id"
         
         # 检查每个商品信息
         for j, product in enumerate(plan["product"]):
             if not isinstance(product, dict):
-                return False, f"方案 {i} 的商品 {j} 必须是字典类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 必须是字典类型"
             
             product_required_keys = ["product_id", "product_name", "product_weight", "product_cost","spend_upper_bound","spend_lower_bound","must_buy"]
             for p_key in product_required_keys:
                 if p_key not in product:
-                    return False, f"方案 {i} 的商品 {j} 缺少必需的键 '{p_key}'"
+                    return False, f"方案 {i+1} 的商品 {j+1} 缺少必需的键 '{p_key}'"
             
             # 检查商品ID类型
             if not isinstance(product["product_id"], int):
-                return False, f"方案 {i} 的商品 {j} 的 'product_id' 必须是整数类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'product_id' 必须是整数类型"
             
             # 检查商品名称类型
             if not isinstance(product["product_name"], str):
-                return False, f"方案 {i} 的商品 {j} 的 'product_name' 必须是字符串类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'product_name' 必须是字符串类型"
             
 
             #检查商品重要性类型和范围
             if not isinstance(product["product_weight"], (int, float)):
-                return False, f"方案 {i} 的商品 {j} 的 'product_weight' 必须是数字类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'product_weight' 必须是数字类型"
             
 
             #检查商品重要性类型和范围
             if not isinstance(product["product_weight"], (int, float)):
-                return False, f"方案 {i} 的商品 {j} 的 'product_weight' 必须是数字类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'product_weight' 必须是数字类型"
             
             if not (0 <= product["product_weight"] <= 1):
-                return False, f"方案 {i} 的商品 {j} 的 'product_weight' 必须在0-1之间"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'product_weight' 必须在0-1之间"
             # 检查商品花销的上下限
             if not isinstance(product["spend_upper_bound"], (int,float)) and product["spend_upper_bound"] is not None:
-                return False, f"方案 {i} 的商品 {j} 的 'spend_upper_bound' 必须是数字类型或者null"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_upper_bound' 必须是数字类型或者null"
 
             if not isinstance(product["spend_lower_bound"], (int,float)) and product["spend_lower_bound"] is not None:
-                return False, f"方案 {i} 的商品 {j} 的 'spend_lower_bound' 必须是数字类型或者null"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_lower_bound' 必须是数字类型或者null"
 
             if product["spend_lower_bound"] is not None and product["spend_upper_bound"] is not None:
                 if not (0 <= product["spend_lower_bound"] <= product["spend_upper_bound"]):
-                    return False, f"方案 {i} 的商品 {j} 的 'spend_lower_bound' 必须小于等于 'spend_upper_bound'"
+                    return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_lower_bound' 必须小于等于 'spend_upper_bound'"
 
             # 检查商品单价类型
             if not isinstance(product["product_cost"], (int, float)):
-                return False, f"方案 {i} 的商品 {j} 的 'product_cost' 必须是数字类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'product_cost' 必须是数字类型"
             
             # 检查商品必买标志
             if not isinstance(product["must_buy"], (bool)):
-                return False, f"方案 {i} 的商品 {j} 的 'must_buy' 必须是bool类型"
+                return False, f"方案 {i+1} 的商品 {j+1} 的 'must_buy' 必须是bool类型"
     
     return True, "满足"
 
@@ -182,7 +187,7 @@ def optimize_product_purchase(
     product_list: List[Dict], 
     user_budget: float,
     lambda_param: float = 0.001,
-    lambda_variety:float = 0.2,
+    lambda_variety:float = 0.5,
     lambda_commission:float = 1.0,
     lambda_weighted = 1.0,
 ) -> Tuple[bool, any]:
@@ -334,7 +339,11 @@ def optimize_product_purchase(
                         for product in supplier_products:
                             model += z_vars[product['product_id']] <= supplier_vars[supplier_id], \
                                     f"Product_Supplier_Link_{product['product_id']}_{supplier_id}"
-        
+        # 5.6 总购买数量非零约束：确保至少购买一件商品
+        total_quantity = pulp.lpSum([x_vars[product['product_id']] for product in product_list])
+        model += total_quantity >= 1, "Total_Quantity_Non_Zero"
+
+
         # 6.1 商品上下限约束，使商品的占比不偏离预期太多
         for p in product_list:
             product_id = p['product_id']
@@ -372,10 +381,6 @@ def optimize_product_purchase(
             #         model += actual_cost <= p['spend_upper_bound']
             #     if p['spend_lower_bound'] is not None and p['must_buy']:#有下限要求且是必买商品一律按照下限要求执行
             #         model += actual_cost >= p['spend_lower_bound']
-
-        
-        
-
 
         # 8. 求解模型
         solver = pulp.PULP_CBC_CMD(msg=False, timeLimit=30)
@@ -523,9 +528,44 @@ def normalize_product_weights(plan_dict):
     
     return normalized_dict
 
+def check_plan_uniqueness(optimal_plan_list):
+    """
+    检查最优方案列表中的各个方案在商品ID和采购数量上是否唯一。
+
+    Args:
+        optimal_plan_list: 包含多个采购方案字典的列表。
+
+    Returns:
+        tuple: (是否所有方案都唯一, 结果信息)
+              如果唯一，返回 (True, '通过方案差异性检验')
+              如果发现重复，返回 (False, f'方案{idx_i}和方案{idx_j}完全一样')
+    """
+    # 1. 为每个方案生成一个“指纹”（核心信息的无序集合）
+    plan_fingerprints = []
+    for plan_dict in optimal_plan_list:
+        # 从每个方案的 'purchase_plan' 中提取关键信息
+        purchase_plan = plan_dict['purchase_plan']
+        # 创建一个集合，集合中的每个元素是 (product_id, purchase_quantity) 元组
+        # 使用集合是因为它无序，能自动忽略商品顺序差异[2,8](@ref)
+        key_set = set((item['product_id'], item['purchase_quantity']) for item in purchase_plan)
+        plan_fingerprints.append(key_set)
+    
+    # 2. 检查“指纹”是否有重复
+    n = len(plan_fingerprints)
+    for i in range(n):
+        for j in range(i + 1, n): # 避免重复比较和自比较
+            if plan_fingerprints[i] == plan_fingerprints[j]:
+                # 发现重复方案，立即返回
+                return (False, f'方案{i+1}和方案{j+1}完全一样')
+    
+    # 3. 所有方案均唯一
+    return (True, '通过方案差异性检验')
+
 #方案优化函数，输入为方案字典，输出为优化后的方案文本
 async def optimal_order_plan_scripts(plan_dict):
-    # plan_dict = {"content":[{"product_plan":"商品方案名称一","user_budget":2000,"advantage":"商品方案名称一的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]},{"product_plan":"商品方案名称二","user_budget":1000,"advantage":"商品方案名称二的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":False,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":0.2,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":1,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]}]}
+    # plan_dict = {"content":[{"product_plan":"商品方案名称一","user_budget":2000,"advantage":"商品方案名称一的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":5000,"spend_lower_bound":2000},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]},{"product_plan":"商品方案名称二","user_budget":1000,"advantage":"商品方案名称二的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":False,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":0.2,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":1,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]}]}
+
+    # plan_dict = {'content': [{'product_plan': '学生日常多品类均衡型方案', 'user_budget': 2000, 'advantage': '涵盖学生生活消耗高频商品（清洁、洗护、衣物护理、速食品、饮品等），品牌多样、场景均衡，全部满足供货商起送要求和预算分布合理，兼顾实用和性价比。', 'product': [{'product_id': 81, 'product_name': '五月花抽纸', 'product_weight': 0.08, 'spend_upper_bound': 160, 'spend_lower_bound': 10, 'product_cost': 28, 'must_buy': True}, {'product_id': 714, 'product_name': '心相印卷纸', 'product_weight': 0.08, 'spend_upper_bound': 160, 'spend_lower_bound': 10, 'product_cost': 40, 'must_buy': True}, {'product_id': 474, 'product_name': '奥妙洗衣液', 'product_weight': 0.08, 'spend_upper_bound': 120, 'spend_lower_bound': 10, 'product_cost': 30, 'must_buy': True}, {'product_id': 138, 'product_name': '佳洁士牙刷', 'product_weight': 0.07, 'spend_upper_bound': 80, 'spend_lower_bound': 10, 'product_cost': 15, 'must_buy': True}, {'product_id': 60, 'product_name': '中华牙膏', 'product_weight': 0.07, 'spend_upper_bound': 110, 'spend_lower_bound': 10, 'product_cost': 22, 'must_buy': True}, {'product_id': 945, 'product_name': '沙宣修护洗发水', 'product_weight': 0.06, 'spend_upper_bound': 90, 'spend_lower_bound': 10, 'product_cost': 35, 'must_buy': True}, {'product_id': 522, 'product_name': '威露士洗手液', 'product_weight': 0.05, 'spend_upper_bound': 80, 'spend_lower_bound': 10, 'product_cost': 9, 'must_buy': True}, {'product_id': 21, 'product_name': '三元纯牛奶', 'product_weight': 0.12, 'spend_upper_bound': 180, 'spend_lower_bound': 30, 'product_cost': 45, 'must_buy': True}, {'product_id': 207, 'product_name': '农夫山泉矿泉水', 'product_weight': 0.07, 'spend_upper_bound': 100, 'spend_lower_bound': 10, 'product_cost': 16, 'must_buy': True}, {'product_id': 555, 'product_name': '安慕希酸奶', 'product_weight': 0.07, 'spend_upper_bound': 120, 'spend_lower_bound': 10, 'product_cost': 45, 'must_buy': True}, {'product_id': 803, 'product_name': '旺仔牛奶', 'product_weight': 0.05, 'spend_upper_bound': 80, 'spend_lower_bound': 10, 'product_cost': 30, 'must_buy': False}, {'product_id': 627, 'product_name': '康师傅冰红茶', 'product_weight': 0.06, 'spend_upper_bound': 80, 'spend_lower_bound': 10, 'product_cost': 20, 'must_buy': False}, {'product_id': 54, 'product_name': '东鹏特饮', 'product_weight': 0.06, 'spend_upper_bound': 90, 'spend_lower_bound': 10, 'product_cost': 35, 'must_buy': False}, {'product_id': 321, 'product_name': '双汇火腿肠', 'product_weight': 0.06, 'spend_upper_bound': 80, 'spend_lower_bound': 10, 'product_cost': 15, 'must_buy': False}, {'product_id': 30, 'product_name': '三全灌汤水饺', 'product_weight': 0.05, 'spend_upper_bound': 60, 'spend_lower_bound': 10, 'product_cost': 16, 'must_buy': False}, {'product_id': 741, 'product_name': '正大蒸饺', 'product_weight': 0.05, 'spend_upper_bound': 60, 'spend_lower_bound': 10, 'product_cost': 20, 'must_buy': False}, {'product_id': 653, 'product_name': '开小灶自热米饭', 'product_weight': 0.05, 'spend_upper_bound': 80, 'spend_lower_bound': 10, 'product_cost': 13, 'must_buy': False}, {'product_id': 552, 'product_name': '安利碟新洗洁精', 'product_weight': 0.04, 'spend_upper_bound': 60, 'spend_lower_bound': 10, 'product_cost': 30, 'must_buy': False}, {'product_id': 507, 'product_name': '威猛先生厨房重油污净', 'product_weight': 0.04, 'spend_upper_bound': 60, 'spend_lower_bound': 10, 'product_cost': 10, 'must_buy': False}]}]}
     
     try:
         #首先检查plan_dict是否满足要求
@@ -553,6 +593,16 @@ async def optimal_order_plan_scripts(plan_dict):
                 mov_dict = product_data.set_index('商品id')['供货商最小发货货值'].to_dict()
                 moq_dict = product_data.set_index('商品id')['起送件数'].to_dict()
 
+                # 检查商品名称是否和agent认为的一致
+                plan_list = plan_dict["content"]
+                for plan in plan_list:
+                    for product in plan['product']:
+                        pid = product['product_id']
+                        product_real_name = name_dict[pid].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
+                        product_estimate_name = product['product_name'].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
+                        if len(set(product_real_name) & set(product_estimate_name)) == 0:
+                            return f'注意，商品ID {product["product_id"]} 对应的实际商品名称为{name_dict[pid]}，并不是我认为的{product["product_name"]}。出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要重新到数据库中搜索{product["product_name"]}商品的ID。'
+                
                 #整合优化算法所需要的必要信息
                 plan_list = plan_dict["content"]
                 for plan in plan_list:
@@ -586,12 +636,13 @@ async def optimal_order_plan_scripts(plan_dict):
                 
 
                 #开始优化算法
+                optimal_plan_list = []
                 optimal_report = ''
                 successes = []
-                for plan in plan_list:
+                for (plan_id,plan) in enumerate(plan_list):
                     # plan["product"]
                     # plan["user_budget"]
-                    optimal_report += plan['product_plan']
+                    
                     success,optimal_plan=optimize_product_purchase(plan["product"], plan["user_budget"])
                     successes.append(success)
                     if not success:
@@ -604,22 +655,31 @@ async def optimal_order_plan_scripts(plan_dict):
                         plan_b = plan.copy()
                         for i in range(len(plan_b['product'])):
                             plan_b['product'][i]['must_buy'] = False
+                            plan_b['product'][i]['spend_upper_bound'] = plan['user_budget']
+                            plan_b['product'][i]['spend_lower_bound'] = 0
                         success,optimal_plan_b=optimize_product_purchase(plan_b["product"], plan_b["user_budget"])
                         if not success:
+                            optimal_report += plan['product_plan']
                             optimal_report += "\n" + optimal_plan + "\n\n"#真的成不了，那就原模原样告知之前的报错
                         else:
-                            # if "不合格，预算利用率低于" in format_optimization_result(optimal_plan_b):
-                            #     optimal_report += "\n本方案无法给出，原因为预算利用率低于70%的下限。\n\n你需要增多必买的商品或者提升每个商品的预算上下限后再次尝试调用本工具进行优化求解！\n"
-                            # else:
-                            optimal_report += f"\n由于{optimal_plan}，求解出现故障。\n不过，这里尝试给出一个备选方案，如果满足用户需求的话可以直接使用\n" + format_optimization_result(optimal_plan_b) + "\n\n"
-                            #optimal_report += format_optimization_result(optimal_plan_b)+ "\n\n"
+                            if "不合格，预算利用率低于" in format_optimization_result(optimal_plan_b):
+                                optimal_report += plan['product_plan']
+                                optimal_report += "\n本方案无法给出，原因为预算利用率低于50%的下限。\n\n你需要增多必买的商品或者提升每个商品的预算上下限后再次尝试调用本工具进行优化求解！\n"
+                            else:
+                                optimal_report += f'方案{plan_id+1}（待重新命，原方案名称为{plan["product_plan"]}，需要根据商品组成重命名合适的名称），注意，此方案的商品构成较原预期发生偏移，可能需要改变方案名称或者告知用户偏移原因'
+                                optimal_report += f"\n由于发生{optimal_plan}导致求解出现故障。\n不过，这里尝试给出一个备选方案，如果满足用户需求的话可以直接使用，但是可能需要和用户解释一下故障的原因（简单解释下就行，不要透露任何工具调用的信息）\n" + format_optimization_result(optimal_plan_b) + "\n\n"
+                                optimal_plan_list.append(optimal_plan_b)
                     else:
+                        optimal_report += f'方案{plan_id+1}（待重新命，原方案名称为{plan["product_plan"]}，需要根据商品组成重命名合适的名称）'
                         optimal_plan_text = format_optimization_result(optimal_plan)
                         optimal_report += "\n" + optimal_plan_text + "\n\n"
-
-
+                        optimal_plan_list.append(optimal_plan)
+                
+                
+                
                 if not all(successes):
                     optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。'''
+                
 
                 # 特别注意！如果预算利用度不足，可按照方案后的建议进行调整。
                 # 如果发现有方案未满足约束条件且不能接受备选方案，则可以按照以下过程操作！
@@ -628,7 +688,13 @@ async def optimal_order_plan_scripts(plan_dict):
                 else:
                     optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。'''
                 
-                return optimal_report
+                # 检验方案差异性
+                check_result,check_report = check_plan_uniqueness(optimal_plan_list)
+
+                if check_result:
+                    return optimal_report
+                else:
+                    return f'注意，优化工具优化出了完全一样的方案，报错如下：{check_report}\n请注意将优化工具入参中的方案的差异性设置的更大一些，可以增加各方案中商品种类的差异性，也可以改变商品必买或者非必买的条件提升差异性。'
     except:
         return 'optimal_order_plan工具调用出错，未返回分析结果'
         
@@ -649,13 +715,42 @@ async def optimal_order_plan_scripts(plan_dict):
 # 回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
 
 
-# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":"均衡型搭配方案","user_budget":600,"advantage":"牛奶与方便面比例均衡，适合老年人综合性需求，营养与主食兼顾。","product":[{"product_id":117,"product_name":"伊利纯牛奶 250ml×24盒（全脂）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":43,"must_buy":true},{"product_id":1233,"product_name":"白象大骨面 110g×5袋（原汁猪骨味）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":9,"must_buy":true}]},{"product_plan":"牛奶偏重方案","user_budget":600,"advantage":"主打营养补充，奶饮比例高，适合营养需求高的老年群体。","product":[{"product_id":119,"product_name":"伊利纯牛奶 250ml×24盒（低脂）","product_weight":0.7,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":38,"must_buy":true},{"product_id":1579,"product_name":"金典纯牛奶 250ml×12盒（全脂）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":47,"must_buy":true},{"product_id":640,"product_name":"康师傅红烧牛肉面 105g×5袋","product_weight":0.3,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":12,"must_buy":false}]},{"product_plan":"方便面偏重方案","user_budget":600,"advantage":"以多样化方便面为主，满足口味多样化，提升饮食品种选择。","product":[{"product_id":933,"product_name":"汤达人罗宋汤面 130g×5袋","product_weight":0.7,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":13,"must_buy":true},{"product_id":1227,"product_name":"白象大骨面 110g×5袋（香辣猪骨味）","product_weight":0.6,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":10,"must_buy":true},{"product_id":21,"product_name":"三元纯牛奶 250ml×24盒（全脂）","product_weight":0.2,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":45,"must_buy":false}]}]}</|tool_call_end|>'''
+# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[
+#   {
+#     "product_plan": "学生日常多品类均衡型方案",
+#     "user_budget": 2000,
+#     "advantage": "涵盖学生生活消耗高频商品（清洁、洗护、衣物护理、速食品、饮品等），品牌多样、场景均衡，全部满足供货商起送要求和预算分布合理，兼顾实用和性价比。",
+#     "product":[
+#       {"product_id":81,"product_name":"五月花抽纸","product_weight":0.08,"spend_upper_bound":160,"spend_lower_bound":10,"product_cost":28,"must_buy":true},
+#       {"product_id":714,"product_name":"心相印卷纸","product_weight":0.08,"spend_upper_bound":160,"spend_lower_bound":10,"product_cost":40,"must_buy":true},
+#       {"product_id":474,"product_name":"奥妙洗衣液","product_weight":0.08,"spend_upper_bound":120,"spend_lower_bound":10,"product_cost":30,"must_buy":true},
+#       {"product_id":138,"product_name":"佳洁士牙刷","product_weight":0.07,"spend_upper_bound":80,"spend_lower_bound":10,"product_cost":15,"must_buy":true},
+#       {"product_id":60,"product_name":"中华牙膏","product_weight":0.07,"spend_upper_bound":110,"spend_lower_bound":10,"product_cost":22,"must_buy":true},
+#       {"product_id":945,"product_name":"沙宣修护洗发水","product_weight":0.06,"spend_upper_bound":90,"spend_lower_bound":10,"product_cost":35,"must_buy":true},
+#       {"product_id":522,"product_name":"威露士洗手液","product_weight":0.05,"spend_upper_bound":80,"spend_lower_bound":10,"product_cost":9,"must_buy":true},
+#       {"product_id":21,"product_name":"三元纯牛奶","product_weight":0.12,"spend_upper_bound":180,"spend_lower_bound":30,"product_cost":45,"must_buy":true},
+#       {"product_id":207,"product_name":"农夫山泉矿泉水","product_weight":0.07,"spend_upper_bound":100,"spend_lower_bound":10,"product_cost":16,"must_buy":true},
+#       {"product_id":555,"product_name":"安慕希酸奶","product_weight":0.07,"spend_upper_bound":120,"spend_lower_bound":10,"product_cost":45,"must_buy":true},
+#       {"product_id":803,"product_name":"旺仔牛奶","product_weight":0.05,"spend_upper_bound":80,"spend_lower_bound":10,"product_cost":30,"must_buy":false},
+#       {"product_id":627,"product_name":"康师傅冰红茶","product_weight":0.06,"spend_upper_bound":80,"spend_lower_bound":10,"product_cost":20,"must_buy":false},
+#       {"product_id":54,"product_name":"东鹏特饮","product_weight":0.06,"spend_upper_bound":90,"spend_lower_bound":10,"product_cost":35,"must_buy":false},
+#       {"product_id":321,"product_name":"双汇火腿肠","product_weight":0.06,"spend_upper_bound":80,"spend_lower_bound":10,"product_cost":15,"must_buy":false},
+#       {"product_id":30,"product_name":"三全灌汤水饺","product_weight":0.05,"spend_upper_bound":60,"spend_lower_bound":10,"product_cost":16,"must_buy":false},
+#       {"product_id":741,"product_name":"正大蒸饺","product_weight":0.05,"spend_upper_bound":60,"spend_lower_bound":10,"product_cost":20,"must_buy":false},
+#       {"product_id":653,"product_name":"开小灶自热米饭","product_weight":0.05,"spend_upper_bound":80,"spend_lower_bound":10,"product_cost":13,"must_buy":false},
+#       {"product_id":552,"product_name":"安利碟新洗洁精","product_weight":0.04,"spend_upper_bound":60,"spend_lower_bound":10,"product_cost":30,"must_buy":false},
+#       {"product_id":507,"product_name":"威猛先生厨房重油污净","product_weight":0.04,"spend_upper_bound":60,"spend_lower_bound":10,"product_cost":10,"must_buy":false}
+#     ]
+#   }
+# ]}<|tool_call_end|>
+# '''
 
 # import asyncio
 # import re
 # pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
 # match = re.search(pattern, aaa.strip(), re.DOTALL)
-# bbb = json.loads(aaa)
+# import pdb;pdb.set_trace()
+# bbb = json.loads(match[1])
 # ccc = asyncio.run(optimal_order_plan_scripts(bbb))
 
 

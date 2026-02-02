@@ -1,3 +1,15 @@
 context_path: "service/logic/config/context_data.json"
 database_path: "service/logic/config/synthetic_product_data.csv"
 url_server: "http://localhost:8004/sse"
+base_url: "https://api.kuai.host/v1/"
+api_key: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
+model: 'gpt-4.1'
+
+k_nearest_of_short_memory: 3
+k_wait_for_summary_of_short_memory: 4
+
+k_for_long_memory_extract: 6
+n_loop_for_long_memory_extract: 3
+
+positional_memory_path: 'service/logic/config/'
+personal_memory_path: 'service/logic/config/'
