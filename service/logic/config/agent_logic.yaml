@@ -6,6 +6,7 @@ base_url: "https://api.kuai.host/v1/"
 api_key: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW" 
 #"sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
 model: 'gpt-4.1'
+#'gpt-4.1'
 
 k_nearest_of_short_memory: 3
 k_wait_for_summary_of_short_memory: 4

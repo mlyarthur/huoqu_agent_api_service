@@ -345,8 +345,8 @@ async def main():
     role_list = []
     #1236019可以用来研究一下方案格式的问题
     async for result in huoqu_generate_products_agent(
-        salesman_id="191000252",
-        keyword="我需要方便面和碳酸饮料，预算600元，面向学生",
+        salesman_id="191000002",
+        keyword="我看到小店有康师傅矿泉水，2元一瓶，有没有更划算的单品",
         longitude='120.036295',
         latitude='30.334034'
     #我订单中的商品来自哪个供货商，我需要进行核查"
