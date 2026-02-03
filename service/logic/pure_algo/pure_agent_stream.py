@@ -76,10 +76,10 @@ class OpenAIAgent_HQ:
         工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
 很抱歉，经过查询数据库，...（告知无法给出方案的原因）。","product_id":[],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>
         历史上下文：用户询问数据库隐私信息，或者提出一些不符合社会主义核心价值观的诉求。此时需要调用该工具婉拒客户的请求。
-        工具调用范例：<|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
+        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
 很抱歉，...（婉拒）。","product_id":[],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>)
         历史上下文：用户询问数据库中是否有类似于可口可乐一类的产品。
-        工具调用范例：<|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"content":"**查询结果**  
+        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
 经过查询，本平台拥有以下类似于可口可乐的产品，比如：......","product_id":[{"product_id":商品id(int),"product_name":商品名称(str)},...（不能超过10个）],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>)''',False)
         self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"、"introduction"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。"introduction"为方案的总的开头索引，2-3句话即可，可以总结所有方案，也可以解释为什么使用当下方案，比如出于商品多样化考虑，比如因为某件商品搜索不到，所以处于替代考虑。json文件的格式要求为：[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！"question"中用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。注意，如果方案经过多轮调整才得到，并且并不符合用户最初的需求，那么"introduction"里要说明原因，比如客户要求三个方案，结果你就给了一个方案，你要解释为什么。
 以下为调用示例：
@@ -193,11 +193,16 @@ class OpenAIAgent_HQ:
             API响应内容
         """
         try:
-            response = await self.client.chat.completions.create(
+            response = await asyncio.wait_for(
+            self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
                 max_tokens=10000
-            )
+            ),
+            timeout=30.0  # 超时时间，单位是秒（浮点数）
+        )
+            
+            
             return response.choices[0].message.content
         except Exception as e:
             return f"API调用错误: {str(e)}"
@@ -301,7 +306,7 @@ class OpenAIAgent_HQ:
                     pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                     match = re.search(pattern, response.strip(), re.DOTALL)
                     para = eval(match.group(1))
-
+                    
                     json_data = await complete_task_and_directly_tell(para)
                     logger.info(para)
                     tool_used = True
@@ -319,7 +324,7 @@ class OpenAIAgent_HQ:
                     observation = f"工具 complete_task_and_directly_tell 执行错误: 注意调用工具的格式。"
                     observation += '''\n这是一个结束任务的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的方案，需要使用此工具返回你的方案。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个需要告知客户的内容的字符串。以下为调用示例：
                     历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-                    工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|><|tool_calls_section_end|>'''
+                    工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>'''
                     logger.info(observation)
                     save_to_json(json_path=context_path,
                                     save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False})
@@ -668,7 +673,6 @@ class OpenAIAgent_HQ:
             logger.info("正常走完流程")           
 
         except Exception as e:
-            import pdb;pdb.set_trace()
             error_info = get_error_info(e)
             logger.info(error_info["message"])
             save_to_json(json_path=context_path,
@@ -707,6 +711,7 @@ class OpenAIAgent_HQ:
                 assert json_data['strategy_id'] in [1,2]
                 break
             except:
+                
                 logger.warning(f"意图识别时出现json解析错误，正在重试，出错的json如下：\n{response}")
                 messages.append({"role":"assistant","content":f"意图识别时出现json解析错误，正在重试，出错的json如下，请严格按照要求的json格式输出：\n{response}"})
 
@@ -1566,18 +1571,11 @@ async def complete_task_and_directly_tell(para: dict):
                         }
     
     
-
-
-    #import pdb;pdb.set_trace()
-
-    
-    
-
     if len(product_id) <= n_max_return:
         try:
             assert all([id in real_id for id in product_id])
             for i in range(len(para["products"])):
-                para["products"][i]["product_name"] = real_name[real_id.index(para["products"][i]['product_id'])]
+                para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
             return {
                         "code": 200,
                         "msg": "ok",
@@ -1596,7 +1594,7 @@ async def complete_task_and_directly_tell(para: dict):
                         "data":{
                             "reasoning":{
                                 "role":"1",
-                                "result":'注意，你所提供的部分商品id无法在数据库中找到，请仔细检查',
+                                "result":"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查",
                                 "stage":"1"},
                             "product": []
                             }
@@ -1605,7 +1603,7 @@ async def complete_task_and_directly_tell(para: dict):
     if len(product_id) > n_max_return:
         try:
             assert all([id in real_id for id in product_id])
-            para["products"] = para["products"][:n_max_return]
+            para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
             for i in range(len(para["products"])):
                 para["products"][i]["product_name"] = real_name[real_id.index(para["products"][i]['product_id'])]
 
@@ -1627,7 +1625,7 @@ async def complete_task_and_directly_tell(para: dict):
                         "data":{
                             "reasoning":{
                                 "role":"1",
-                                "result":'注意，你所提供的部分商品id无法在数据库中找到，请仔细检查',
+                                "result":"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查",
                                 "stage":"1"},
                             "product": []
                             }
@@ -1644,7 +1642,7 @@ async def complete_task_with_order(para: dict,context_path,wild=False):
         assert isinstance(para["question"], list) and all(isinstance(q, str) for q in para["question"])
 
     #检查是否有方案为空
-    if not all([len(item["product"])>0 for item in para["content"]]):
+    if sum([len(item["product"])==0 for item in para["content"]]) == len(para['content']):
         return {
                     "code": 200,
                     "msg": "ok",
@@ -1656,6 +1654,8 @@ async def complete_task_with_order(para: dict,context_path,wild=False):
                         "product": []
                         }
                     }
+    else:
+        para["content"] = [item for item in para["content"] if len(item["product"])>0]
 
 
     meta_data = {"question":para["question"],"introduction":para["introduction"]}#这里的question是额外推测可能需要问的三个问题
@@ -2168,7 +2168,7 @@ def read_json(json_path):
     if os.path.exists(json_path):
         with open(json_path, 'r', encoding='utf-8') as f:
             context = json.load(f)
-        context = clean_system_messages_simple(context)#[-40:]
+        context = clean_system_messages_simple(context)[-40:]
         # if len(context) > 100:
         #     context = context[-100:]
 
@@ -2295,7 +2295,7 @@ async def place_search(para) -> Dict:
         response = requests.get(url, params=params, timeout=10)
         response.raise_for_status()
         data = response.json()
-        import pdb;pdb.set_trace()
+        
         if data["status"] == "1":
             if len(data.get("pois")) >0:
                 pois = []

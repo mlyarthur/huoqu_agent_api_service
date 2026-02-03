@@ -70,7 +70,7 @@ def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.5, '品�
 
 
 
-async def search_key_word_in_products_scripts(keyword: str,category_ids:List[int]):
+async def search_key_word_in_products_scripts(keyword: str,categories:List[str]):
     '''
     从数据库中检索包含关键词的商品信息，按供货商分组返回
     
@@ -82,8 +82,8 @@ async def search_key_word_in_products_scripts(keyword: str,category_ids:List[int
         # 1. 加载数据并过滤范围
         product_data = pd.read_csv(CONFIG["database_path"])
         
-        if len(category_ids) > 0:
-            product_data = product_data.loc[product_data['二级分类ID'].isin(category_ids), :]
+        if len(categories) > 0:
+            product_data = product_data.loc[product_data['二级分类'].isin(categories), :]
         
         # 2. 执行关键词搜索
         matched_products = comprehensive_search(product_data, keyword)
@@ -108,8 +108,8 @@ async def search_key_word_in_products_scripts(keyword: str,category_ids:List[int
         # 6. 统计信息
         result_lines.append("=== 关键词搜索结果统计 ===")
         result_lines.append(f"搜索关键词: {keyword}")
-        if len(category_ids) > 0:
-            result_lines.append(f"搜索范围: 指定的 {len(category_ids)} 个类别")
+        if len(categories) > 0:
+            result_lines.append(f"搜索范围: 指定的 {len(categories)} 个类别")
         else:
             result_lines.append(f"搜索范围: 全部商品")
         result_lines.append(f"总计匹配商品数量: {len(matched_products)}")

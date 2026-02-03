@@ -54,9 +54,9 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
             return False, f"方案 {i+1} 的 'product' 必须是列表类型"
         
         # 检查有没有重复的product_id
-        all_product_id = [item["product_id"] for item in plan['product']]
-        if len(all_product_id) > len(list(set(all_product_id))):
-            return False, f"方案 {i+1} 的 'product' 中出现重复的商品id"
+        # all_product_id = [item["product_id"] for item in plan['product']]
+        # if len(all_product_id) > len(list(set(all_product_id))):
+        #     return False, f"方案 {i+1} 的 'product' 中出现重复的商品id"
         
         # 检查每个商品信息
         for j, product in enumerate(plan["product"]):
@@ -186,8 +186,8 @@ def _format_optimization_result(model, product_list, x_vars, user_budget):
 def optimize_product_purchase(
     product_list: List[Dict], 
     user_budget: float,
-    lambda_param: float = 0.001,
-    lambda_variety:float = 0.5,
+    lambda_param: float = 1.0,
+    lambda_variety:float = 1.0,
     lambda_commission:float = 1.0,
     lambda_weighted = 1.0,
 ) -> Tuple[bool, any]:
@@ -561,6 +561,74 @@ def check_plan_uniqueness(optimal_plan_list):
     # 3. 所有方案均唯一
     return (True, '通过方案差异性检验')
 
+def remove_duplicate_products(plan_dict):
+    for plan in plan_dict["content"]:
+        seen = {}
+        for product in plan["product"]:
+            seen[product["product_id"]] = product  # 相同ID的商品会被覆盖
+        plan["product"] = list(seen.values())  # 转换为列表
+    return plan_dict
+
+def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.5, '品牌': 0.3, '规格': 0.2}, overall_threshold=10):
+    """
+    综合多列信息进行搜索，为每行生成综合匹配分数。
+    优化版：完全匹配优先，其次按相似度排序。
+    
+    参数:
+        dataframe: 要搜索的DataFrame
+        keyword: 搜索关键词
+        weights: 各列的权重
+        overall_threshold: 综合分数阈值
+    
+    返回:
+        带综合评分的匹配结果，完全匹配在前，部分匹配在后。
+    """
+    results = []
+    
+    for idx, row in dataframe.iterrows():
+        total_score = 0
+        # 新增：标记是否在任何列中存在完全匹配
+        has_exact_match = False 
+
+        for column, weight in weights.items():
+            if column in row and pd.notna(row[column]):
+                text = str(row[column])
+                
+                # 判断是否为完全匹配（关键词完整出现在字段中）
+                if keyword.lower() in text.lower():
+                    score = 100
+                    has_exact_match = True # 设置完全匹配标志
+                else:
+                    # 部分匹配使用模糊匹配
+                    score = fuzz.partial_ratio(keyword.lower(), text.lower())
+                
+                total_score += score * weight
+        
+        # 只有当总分达到阈值时才记录
+        if total_score >= overall_threshold:
+            results.append({
+                'index': idx,
+                'score': total_score,
+                # 新增一个标志位，用于后续排序：完全匹配的项此标志为1，部分匹配为0
+                'exact_match': 1 if has_exact_match else 0,
+                'row': row
+            })
+    
+    # 修改排序规则：先按“是否完全匹配”降序，再按“综合得分”降序
+    # 这样所有完全匹配的项会排在前面，并且在完全匹配组内按相似度得分高低排序
+    results.sort(key=lambda x: (x['exact_match'], x['score']), reverse=True)
+    
+    # 转换为DataFrame
+    if results:
+        result_df = pd.DataFrame([r['row'] for r in results])
+        result_df['综合匹配度'] = [r['score'] for r in results]
+        # 可选：添加一个列来指示匹配类型
+        result_df['匹配类型'] = ['完全匹配' if r['exact_match'] else '部分匹配' for r in results]
+        return result_df
+    else:
+        return pd.DataFrame()
+
+
 #方案优化函数，输入为方案字典，输出为优化后的方案文本
 async def optimal_order_plan_scripts(plan_dict):
     # plan_dict = {"content":[{"product_plan":"商品方案名称一","user_budget":2000,"advantage":"商品方案名称一的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":5000,"spend_lower_bound":2000},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]},{"product_plan":"商品方案名称二","user_budget":1000,"advantage":"商品方案名称二的优点","product":[{"product_id":776,"product_name":"日清UFO炒面","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":777,"product_name":"日清合味道海鲜杯","product_weight":0.5,"product_cost":1,"must_buy":False,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":801,"product_name":"旺仔牛奶","product_weight":0.5,"product_cost":0.2,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":807,"product_name":"昆仑山矿泉水","product_weight":1,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]}]}
@@ -575,9 +643,14 @@ async def optimal_order_plan_scripts(plan_dict):
             return f'检查发现工具的参数错误，错误原因：{reason}'
         
         else:
+            # 将重复的商品id去掉
+            plan_dict = remove_duplicate_products(plan_dict)
+
+            # 归一化商品的重要性权重
             plan_dict = normalize_product_weights(plan_dict)
-            product_data = pd.read_csv(CONFIG["database_path"])
-            real_product_ids = product_data['商品id'].tolist()
+            
+            product_data_full = pd.read_csv(CONFIG["database_path"])
+            real_product_ids = product_data_full['商品id'].tolist()
             product_ids = [product["product_id"] 
                 for plan in plan_dict["content"] 
                 for product in plan["product"]]
@@ -585,7 +658,7 @@ async def optimal_order_plan_scripts(plan_dict):
             if not valid_result:
                 return reason
             else:
-                product_data = product_data[product_data['商品id'].isin(product_ids)]
+                product_data = product_data_full[product_data_full['商品id'].isin(product_ids)]
                 name_dict = product_data.set_index('商品id')['商品名称'].to_dict()
                 cost_dict = product_data.set_index('商品id')['进价'].to_dict()  # 使用进价作为真实cost
                 commission_dict = product_data.set_index('商品id')['佣金'].to_dict()
@@ -595,13 +668,23 @@ async def optimal_order_plan_scripts(plan_dict):
 
                 # 检查商品名称是否和agent认为的一致
                 plan_list = plan_dict["content"]
+                
                 for plan in plan_list:
-                    for product in plan['product']:
+                    delect_id = []
+                    for (index,product) in enumerate(plan['product']):
                         pid = product['product_id']
                         product_real_name = name_dict[pid].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
                         product_estimate_name = product['product_name'].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
                         if len(set(product_real_name) & set(product_estimate_name)) == 0:
-                            return f'注意，商品ID {product["product_id"]} 对应的实际商品名称为{name_dict[pid]}，并不是我认为的{product["product_name"]}。出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要重新到数据库中搜索{product["product_name"]}商品的ID。'
+                            search_result = comprehensive_search(product_data_full, product["product_name"])
+                            # 第一要务是找一个接近的商品替补上
+                            if len(plan['product']) <= 5:#如果方案里的商品数目很少，则告知错误
+                                return f'注意，商品ID {product["product_id"]} 对应的实际商品名称为{name_dict[pid]}，并不是我认为的{product["product_name"]}。我需要重新到数据库中搜索{product["product_name"]}商品的ID。'
+                            else:#若方案中的商品数目很多，则直接删去该商品
+                                delect_id.append(index)
+                                
+                    plan['product'] = [plan['product'][i] for i in range(len(plan['product'])) if i not in delect_id]
+                                
                 
                 #整合优化算法所需要的必要信息
                 plan_list = plan_dict["content"]

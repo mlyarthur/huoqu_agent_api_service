@@ -292,7 +292,7 @@ async def huoqu_generate_products_agent(salesman_id, keyword,longitude,latitude)
         yield result
     
     #进行短期记忆提取
-    await incremental_summary(salesman_id)
+    #await incremental_summary(salesman_id)
     #await memory_extract(salesman_id)
 
 
@@ -336,45 +336,46 @@ async def main():
     #我需要购买方便面和牛奶三种预算不同的方案，第一种方案预算1200，需要600元牛奶+600元方便面；方案二预算1200，需要800元方便面，400元牛奶；方案三预算1500，需要1000元方便面+500元牛奶。面向学生
     #我需要方便面和碳酸饮料，预算5000元，面向学生，至少三个方案，每个方案不能少于20种商品
     
-    # # """主函数，自动遍历所有 yield"""
-    # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    # """主函数，自动遍历所有 yield"""
+    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
-    # # ✅ 使用 async for 自动遍历所有 yield
-    # stage_list = []
-    # response_list = []
-    # role_list = []
-    # #1236019可以用来研究一下方案格式的问题
-    # async for result in huoqu_generate_products_agent(
-    #     salesman_id="191000226",
-    #     keyword="我看到小店有康师傅矿泉水，2元一瓶，有没有更划算的单品",
-    #     longitude='120.036295',
-    #     latitude='30.334034'
-    # #我订单中的商品来自哪个供货商，我需要进行核查"
-    # ):  
-    #     result = eval(result)
-    #     # stage = result.get("stage", "未知阶段")
-    #     # role = result.get("role",None)#货涯和货渠
-    #     # response = result["result"]
-    #     # stage_list.append(stage)
-    #     # response_list.append(response)
-    #     # role_list.append(role)
+    # ✅ 使用 async for 自动遍历所有 yield
+    stage_list = []
+    response_list = []
+    role_list = []
+    #1236019可以用来研究一下方案格式的问题
+    async for result in huoqu_generate_products_agent(
+        salesman_id="191000252",
+        keyword="我需要方便面和碳酸饮料，预算600元，面向学生",
+        longitude='120.036295',
+        latitude='30.334034'
+    #我订单中的商品来自哪个供货商，我需要进行核查"
+    ):  
+        result = eval(result)
 
-    # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+        # stage = result.get("stage", "未知阶段")
+        # role = result.get("role",None)#货涯和货渠
+        # response = result["result"]
+        # stage_list.append(stage)
+        # response_list.append(response)
+        # role_list.append(role)
+
+    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
 
     # #从预先准备的问题中序贯输入模型
-    from service.logic.test_examples import TEST_EXAMPLE as test_examples
-    for example in test_examples:
-        print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-        async for result in huoqu_generate_products_agent(
-        salesman_id=example['salesman_id'],
-        keyword=example['keyword'],
-        longitude=example['longitude'],
-        latitude=example['latitude']
-        #我订单中的商品来自哪个供货商，我需要进行核查"
-        ):
-            result = eval(result)
-        print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    # from service.logic.test_examples import TEST_EXAMPLE as test_examples
+    # for example in test_examples:
+    #     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    #     async for result in huoqu_generate_products_agent(
+    #     salesman_id=example['salesman_id'],
+    #     keyword=example['keyword'],
+    #     longitude=example['longitude'],
+    #     latitude=example['latitude']
+    #     #我订单中的商品来自哪个供货商，我需要进行核查"
+    #     ):
+    #         result = eval(result)
+    #     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     
 if __name__ == "__main__":

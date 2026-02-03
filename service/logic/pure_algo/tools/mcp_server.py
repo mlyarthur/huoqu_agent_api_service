@@ -19,27 +19,27 @@ mcp = FastMCP("ProductCatalog")
 【调用时机】当用户询问特定类别下的商品信息、供货商情况或商品详情时使用。
 
 【参数说明】
-- category_ids: 二级分类ID列表（整数），最多10个ID
+- categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多10个类别名称
 
 【调用格式示例】
 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
 用户: 请查询食品类别的商品
-回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids": [77,78]}<|tool_call_end|>
+回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"categories": ["低温鲜奶","袋装方便面"]}<|tool_call_end|>
 
-用户: 帮我找一下分类ID为5和8的商品
-回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids": [5,8]}<|tool_call_end|>
+用户: 帮我找一下分类为卫生纸的商品
+回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"categories": ['抽纸']}<|tool_call_end|>
 
 注意，实际的工具调用格式需参考正式的指令，这里只是提供一个方便理解的例子。
 '''
 )
 async def find_products_in_second_category(
-    category_ids: Annotated[
-        List[int], 
-        Field(description="二级分类ID列表，最多支持10个ID")
+    categories: Annotated[
+        List[str], 
+        Field(description="二级分类列表，最多支持10个二级分类同时搜索")
     ]
 ) -> str:
     try:
-        output = await find_products_in_second_category_scripts(category_ids)
+        output = await find_products_in_second_category_scripts(categories)
         return output
     except Exception as e:
         return f"查询出错: {str(e)}"
@@ -51,21 +51,21 @@ async def find_products_in_second_category(
 当用户询问包含特定关键词（如商品名称、品牌、规格中的字词）的商品信息时使用。特别适用于用户有明确搜索目标但不确定具体分类的场景。
 【参数说明】
 keyword: 字符串。需要搜索的关键词，例如“肥皂”或“康师傅”。
-category_ids: 整数列表。限定搜索范围的二级分类ID列表。若希望在全部分类中搜索，请传入空列表 []。
+categories: 字符串列表。限定搜索范围的二级分类列表。若希望在全部分类中搜索，请传入空列表 []。
 【调用格式示例】
 工具调用格式为 <|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
 用户: 我需要你为我寻找肥皂相关产品
-回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "肥皂", "category_ids": [1]}<|tool_call_end|>
+回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "肥皂", "categories": ['个人清洁香皂']}<|tool_call_end|>
 用户: 我需要你为我寻找所有康师傅的产品
-回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "康师傅", "category_ids": []}<|tool_call_end|>'''
+回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "康师傅", "categories": []}<|tool_call_end|>'''
 )
 async def search_key_word_in_products(
     keyword: Annotated[
         str, 
         Field(description="需要检索的关键词")
     ],
-    category_ids: Annotated[
-        List[int], 
+    categories: Annotated[
+        List[str], 
         Field(description="二级分类ID列表（搜索范围）")
     ]
 ) -> str:
@@ -75,13 +75,13 @@ async def search_key_word_in_products(
         return "工具调用失败，发现keyword参数不为字符串，请仔细检查格式"
     
     try:
-        assert isinstance(category_ids, list) and all(isinstance(item, int) for item in category_ids)
+        assert isinstance(categories, list) and all(isinstance(item, str) for item in categories)
     except:
-        return "工具调用失败，发现category_ids参数不为整数的列表，请仔细检查格式"
+        return "工具调用失败，发现categories参数不为字符串的列表，请仔细检查格式"
 
 
     try:
-        output = await search_key_word_in_products_scripts(keyword=keyword,category_ids=category_ids)
+        output = await search_key_word_in_products_scripts(keyword=keyword,categories=categories)
         return output
     except Exception as e:
         return f"查询出错: {str(e)}"
