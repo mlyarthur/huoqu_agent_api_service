@@ -33,7 +33,6 @@ async def find_products_in_second_category_scripts(
         
         # 读取数据
         product_data = pd.read_csv(CONFIG["database_path"])
-        
         # 过滤数据
         filtered_data = product_data.loc[product_data['二级分类'].isin(categories), :]
         selected_columns = [

@@ -1570,7 +1570,7 @@ async def complete_task_and_directly_tell(para: dict):
                             }
                         }
     
-    
+
     if len(product_id) <= n_max_return:
         try:
             assert all([id in real_id for id in product_id])
@@ -1603,9 +1603,8 @@ async def complete_task_and_directly_tell(para: dict):
     if len(product_id) > n_max_return:
         try:
             assert all([id in real_id for id in product_id])
-            para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
             for i in range(len(para["products"])):
-                para["products"][i]["product_name"] = real_name[real_id.index(para["products"][i]['product_id'])]
+                para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
 
             return {
                         "code": 200,
