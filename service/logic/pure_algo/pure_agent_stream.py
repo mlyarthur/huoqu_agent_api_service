@@ -686,7 +686,7 @@ class OpenAIAgent_HQ:
                             "result": "网络出现错误，请重新尝试",
                             "stage": "4",#// 0-观察  1-思考  2-最终回答 ",标记文本内容枚举：思考还是最终回答检索数据库的观察",
                         },
-                        "product": []
+                        "product": {'content':"网络出现错误，请重新尝试",'products':[],'question':[]}
                     }
                     })
 
