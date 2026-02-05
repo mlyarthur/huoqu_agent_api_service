@@ -12,8 +12,7 @@ from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY,OpenAIAgent
 import asyncio
 from service.logic.config.load_config import load_config
 from utils.reply import reply
-from service.logic.pure_algo.memories.short_memory.incremental_summary import incremental_summary
-from service.logic.pure_algo.memories.long_memory_hq.memory_extract import memory_extract
+import requests
 CONFIG = load_config()
 
 
@@ -242,16 +241,11 @@ async def huoya_generate_products_agent(salesman_id, keyword):
         json.dump(context, f, ensure_ascii=False, indent=2)
 
 
-async def huoqu_generate_products_agent(salesman_id, keyword,longitude,latitude):
+async def huoqu_generate_products_agent(salesman_id, session_id,keyword,longitude,latitude):
     #user_prompt = '''我需要牛奶，预算200元'''
     #user_prompt = '''我需要牛奶，预算200元'''
-    context_path = CONFIG["context_path"].split(".json")[0] + f"_hq_{salesman_id}.json"
+    context_path = CONFIG["context_path"]
 
-    if os.path.exists(context_path):
-        with open(context_path, 'r', encoding='utf-8') as f:
-            context = json.load(f)
-    else:
-        context = []
 
     # if len(context) > 60:
     #     context = context[-60:]
@@ -288,12 +282,37 @@ async def huoqu_generate_products_agent(salesman_id, keyword,longitude,latitude)
     
     
 
-    async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=12,longitude=longitude,latitude=latitude):
+    async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=12,longitude=longitude,latitude=latitude,salesman_id=salesman_id,session_id=session_id):
         yield result
     
     #进行短期记忆提取
     #await incremental_summary(salesman_id)
-    #await memory_extract(salesman_id)
+    # await memory_extract(salesman_id)
+    try:
+        logger.info('发送长期记忆请求')
+        payload = {"salesman_id": salesman_id, "session_id": session_id,"memory_type":"long_memory_for_salesman"}
+        trigger_response = requests.post(f"{CONFIG['memory_url']}/memory/extract", json=payload, timeout=30)
+        trigger_response.raise_for_status() # 如果状态码不是200，将抛出异常
+        trigger_data = trigger_response.json()
+        task_id = trigger_data['task_id']
+        print(f"✅ 任务已触发，任务ID: {task_id}")
+        
+    except requests.exceptions.RequestException as e:
+        print(f"❌ 触发任务时发生错误: {e}")
+        return
+    
+    try:
+        logger.info('发送短期记忆请求')
+        payload = {"salesman_id": salesman_id, "session_id": session_id,"memory_type":"short_memory_for_salesman"}
+        trigger_response = requests.post(f"{CONFIG['memory_url']}/memory/extract", json=payload, timeout=30)
+        trigger_response.raise_for_status() # 如果状态码不是200，将抛出异常
+        trigger_data = trigger_response.json()
+        task_id = trigger_data['task_id']
+        print(f"✅ 任务已触发，任务ID: {task_id}")
+        
+    except requests.exceptions.RequestException as e:
+        print(f"❌ 触发任务时发生错误: {e}")
+        return
 
 
 async def main():
@@ -335,47 +354,53 @@ async def main():
     #你好，我需要方面便和牛奶，共5000元预算，附近都是老年人，给我三个方案。每个方案至少包含10种商品，一定要包含至少1000元的康师傅红烧牛肉面味道的方便面。但是不要让方便面只有红烧牛肉味
     #我需要购买方便面和牛奶三种预算不同的方案，第一种方案预算1200，需要600元牛奶+600元方便面；方案二预算1200，需要800元方便面，400元牛奶；方案三预算1500，需要1000元方便面+500元牛奶。面向学生
     #我需要方便面和碳酸饮料，预算5000元，面向学生，至少三个方案，每个方案不能少于20种商品
+    #我需要一个牛奶+方便面方案+灯具+碳酸饮料方案，其中牛奶预算600，方便面预算400，灯具预算500，碳酸饮料预算1000。
+    #我需要购买方便面和牛奶三种预算不同的方案，第一种方案预算2000，需要1000元牛奶+1000元方便面；方案二预算3000，需要2000元方便面，1000元牛奶；方案三预算4000，需要3000元方便面+1000元牛奶。面向学生。每一种方案都请提供多种商品
+    #我需要购买碳酸饮料和清洁用品三种预算不同的方案，第一种方案预算2000，需要碳酸饮料和清洁用品，碳酸饮料1000元，清洁用品1000元；方案二预算3000，需要碳酸饮料；方案三预算4000，需要清洁用品1000元外加3000元碳酸饮料。面向学生。每一种方案都请提供多种商品
+    #我有3000元预算，购买清洁用品和碳酸饮料，其中碳酸饮料不要超过500元，面向学生
     
-    # """主函数，自动遍历所有 yield"""
-    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    # # """主函数，自动遍历所有 yield"""
+    # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
-    # ✅ 使用 async for 自动遍历所有 yield
-    stage_list = []
-    response_list = []
-    role_list = []
-    #1236019可以用来研究一下方案格式的问题
-    async for result in huoqu_generate_products_agent(
-        salesman_id="191000012",
-        keyword="我需要购买方便面和牛奶三种预算不同的方案，第一种方案预算1000，需要牛奶；方案二预算1500，需要方便面；方案三预算2000，需要方便面+牛奶。每一种方案的开销都需要严格控制在预算之下。面向学生。",
-        longitude='120.036295',
-        latitude='30.334034'
-    #我订单中的商品来自哪个供货商，我需要进行核查"
-    ):  
-        result = eval(result)
+    # # ✅ 使用 async for 自动遍历所有 yield
+    # stage_list = []
+    # response_list = []
+    # role_list = []
+    # #1236019可以用来研究一下方案格式的问题
+    # async for result in huoqu_generate_products_agent(
+    #     salesman_id="191000050",
+    #     session_id = "1",
+    #     keyword="我需要购买碳酸饮料和清洁用品三种预算不同的方案，第一种方案预算2000，需要碳酸饮料和清洁用品，碳酸饮料1000元，清洁用品1000元；方案二预算3000，需要碳酸饮料；方案三预算4000，需要清洁用品1000元外加3000元碳酸饮料。面向学生。每一种方案都请提供多种商品",
+    #     longitude='120.036295',
+    #     latitude='30.334034'
+    # #我订单中的商品来自哪个供货商，我需要进行核查"
+    # ):  
+    #     result = eval(result)
 
-        # stage = result.get("stage", "未知阶段")
-        # role = result.get("role",None)#货涯和货渠
-        # response = result["result"]
-        # stage_list.append(stage)
-        # response_list.append(response)
-        # role_list.append(role)
+    #     # stage = result.get("stage", "未知阶段")
+    #     # role = result.get("role",None)#货涯和货渠
+    #     # response = result["result"]
+    #     # stage_list.append(stage)
+    #     # response_list.append(response)
+    #     # role_list.append(role)
 
-    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
 
-    # #从预先准备的问题中序贯输入模型
-    # from service.logic.test_examples import TEST_EXAMPLE as test_examples
-    # for example in test_examples:
-    #     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-    #     async for result in huoqu_generate_products_agent(
-    #     salesman_id=example['salesman_id'],
-    #     keyword=example['keyword'],
-    #     longitude=example['longitude'],
-    #     latitude=example['latitude']
-    #     #我订单中的商品来自哪个供货商，我需要进行核查"
-    #     ):
-    #         result = eval(result)
-    #     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    #从预先准备的问题中序贯输入模型
+    from service.logic.test_examples import TEST_EXAMPLE as test_examples
+    for example in test_examples:
+        print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+        async for result in huoqu_generate_products_agent(
+        salesman_id=example['salesman_id'],
+        session_id='1',
+        keyword=example['keyword'],
+        longitude=example['longitude'],
+        latitude=example['latitude']
+        #我订单中的商品来自哪个供货商，我需要进行核查"
+        ):
+            result = eval(result)
+        print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     
 if __name__ == "__main__":

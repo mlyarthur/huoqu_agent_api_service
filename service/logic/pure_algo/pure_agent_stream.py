@@ -24,6 +24,8 @@ import requests
 from fastmcp import Client
 from service.logic.pure_algo.prompts import SystemPrompts
 import httpx
+from datetime import datetime
+
 CONFIG = load_config()
 
 
@@ -84,7 +86,7 @@ class OpenAIAgent_HQ:
         self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"、"introduction"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。"introduction"为方案的总的开头索引，2-3句话即可，可以总结所有方案，也可以解释为什么使用当下方案，比如出于商品多样化考虑，比如因为某件商品搜索不到，所以处于替代考虑。json文件的格式要求为：[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！"question"中用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。注意，如果方案经过多轮调整才得到，并且并不符合用户最初的需求，那么"introduction"里要说明原因，比如客户要求三个方案，结果你就给了一个方案，你要解释为什么。
 以下为调用示例：
         历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>''',False)
+        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可），如果有需要特别解释的内容，请放在这里，比如某某商品难以达到要求,但是仍然给出参考方案",question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>''',False)
         # self.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
         # 用户：请查询食品类别的商品
         # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids":[73,45,66,77,78]}<|tool_call_end|><|tool_calls_section_end|>''')
@@ -228,7 +230,7 @@ class OpenAIAgent_HQ:
         
         return messages
     
-    async def chat(self,response, context_path:str) -> str:
+    async def chat(self,response, context_path:str,salesman_id:str,session_id:str) -> str:
         """
         主要聊天方法，处理用户输入并返回响应
         
@@ -240,12 +242,12 @@ class OpenAIAgent_HQ:
         """
 
         #logger.info(response)
-        messages = read_json(context_path)
+        messages = read_json(context_path,salesman_id,session_id)
         if self.tools and "functions" in response:
             #首先检查是否调用了多个工具
             if response.count("functions") > 1:
                 logger.info("一次只允许调用单个工具，检测到多工具调用，重新生成响应")
-                save_to_json(context_path,{"role":"assistant","content":"一次只允许调用单个工具，检测到多工具调用，重新生成响应","position":"think","tool_use":None,"tool_use_success":None})
+                save_to_json(context_path,{"role":"assistant","content":"一次只允许调用单个工具，检测到多工具调用，重新生成响应","position":"think","tool_use":None,"tool_use_success":None},salesman_id,session_id)
                 return {
                                     "code": 200,
                                     "msg": "ok",
@@ -268,13 +270,17 @@ class OpenAIAgent_HQ:
 
                     json_data = await complete_task_with_order(para,context_path)
                     if json_data["data"]["reasoning"]["stage"] != "3":
-                        save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_with_order","tool_use_success":False})
+                        save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_with_order","tool_use_success":False},salesman_id,session_id)
+                        tool_used = True
+                        self.n_try_to_give_order += 1
+                        json_data["data"]["reasoning"]["result"] = "发现订单方案未满足供货商需求，已将信息反馈给智能体"
+                        return json_data# 关键：执行后直接返回
                     else:
-                        save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":"complete_task_with_order","tool_use_success":True})
+                        save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":"complete_task_with_order","tool_use_success":True},salesman_id,session_id)
                         
-                    tool_used = True
-                    self.n_try_to_give_order += 1
-                    return json_data# 关键：执行后直接返回
+                        tool_used = True
+                        self.n_try_to_give_order += 1
+                        return json_data# 关键：执行后直接返回
 
                 except Exception as e:
 
@@ -283,11 +289,11 @@ class OpenAIAgent_HQ:
                     工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>'''
                     logger.info(observation)
                     save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_with_order","tool_use_success":False})
-                    messages = read_json(context_path)
+                                    save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_with_order","tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                    messages = read_json(context_path,salesman_id,session_id)
                     response = await self._call_openai_api(messages)
                     save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None})
+                                    save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                     tool_used = True
                     return {
                                 "code": 200,
@@ -313,11 +319,14 @@ class OpenAIAgent_HQ:
 
                     if json_data['data']['reasoning']['stage'] == '4':
                         save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content": response,"position":"response","tool_use":"complete_task_and_directly_tell","tool_use_success":True})
+                                    save_dict={"role": "assistant", "content": response,"position":"response","tool_use":"complete_task_and_directly_tell","tool_use_success":True},salesman_id=salesman_id,session_id=session_id)
+                        
                         return json_data
 
                     else:
-                        save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False})
+                        save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                        json_data["data"]["reasoning"]["result"] = "发现反馈信息中出现商品信息错误，已将信息反馈给智能体"
+                        return json_data
 
                     
                 except Exception as e:
@@ -327,11 +336,11 @@ class OpenAIAgent_HQ:
                     工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>'''
                     logger.info(observation)
                     save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False})
-                    messages = read_json(context_path)
+                                    save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                    messages = read_json(context_path,salesman_id,session_id)
                     response  = await self._call_openai_api(messages)
                     save_to_json(json_path=context_path,
-                                    save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None})
+                                    save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                     tool_used = True
                     return {
                                 "code": 200,
@@ -358,8 +367,8 @@ class OpenAIAgent_HQ:
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False})
-                                messages = read_json(context_path)
+                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                                messages = read_json(context_path,salesman_id,session_id)
                             else:
                                 para = json.loads(match.group(1))
                                 observation = await self.function_map[tool["name"]](para)
@@ -369,8 +378,8 @@ class OpenAIAgent_HQ:
                                 
                                 #self._record_action("observation", observation)
                                 save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":True})
-                                messages = read_json(context_path)
+                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":True},salesman_id=salesman_id,session_id=session_id)
+                                messages = read_json(context_path,salesman_id,session_id)
                                 tool_used = True
                         else:#mcp工具
                             #提取参数
@@ -380,8 +389,8 @@ class OpenAIAgent_HQ:
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False})
-                                messages = read_json(context_path)
+                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                                messages = read_json(context_path,salesman_id,session_id)
                             else:
                                 #import pdb;pdb.set_trace()
                                 para = json.loads(match.group(1))
@@ -400,15 +409,15 @@ class OpenAIAgent_HQ:
                                 
                                 #self._record_action("observation", observation)
                                 save_to_json(json_path=context_path,
-                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":True})
-                                messages = read_json(context_path)
+                                            save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":True},salesman_id=salesman_id,session_id=session_id)
+                                messages = read_json(context_path,salesman_id,session_id)
                                 tool_used = True
                     except Exception as e:
                         observation = f"工具 {tool['name']} 执行错误: 注意调用工具的格式。报错如下：{e}，请修改错误并重新调用！"
                         logger.info(observation)
                         save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False})
-                        messages = read_json(context_path)
+                                     save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                        messages = read_json(context_path,salesman_id,session_id)
                         tool_used = True
                     
 
@@ -433,18 +442,18 @@ class OpenAIAgent_HQ:
                                     interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！如果没有要求的话，直接把商品购买的上下限参数设置为和user_budget一致即可！"
                         
                         save_to_json(json_path=context_path,
-                                     save_dict={"role": "system", "content": f"{interval_prompt}","position":"think","tool_use":None,"tool_use_success":None})
-                        messages = read_json(context_path)
+                                     save_dict={"role": "system", "content": f"{interval_prompt}","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                        messages = read_json(context_path,salesman_id,session_id)
 
                         response = await self._call_openai_api(messages)
                         save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None})
-                        messages = read_json(context_path)
+                                     save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                        messages = read_json(context_path,salesman_id,session_id)
                         logger.info(response)
                         if "function" not in response and has_json_structure_basic(response):
                             logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
                             save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用'})
+                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用'},salesman_id=salesman_id,session_id=session_id)
                             return {
                                     "code": 200,
                                     "msg": "ok",
@@ -489,19 +498,19 @@ class OpenAIAgent_HQ:
             else:
                 interval_prompt = SystemPrompts.system_prompt_interval_when_tool_not_used + self.detailed_requirements + f"\n如果你无法接受optimal_order_plan工具返回的结果或者其备用方案严重违背用户的需求，或者其发生报错，则你需要调用optimal_order_plan工具重新调整方案，使其满足需求！\n如果optimal_order_plan工具返回的结果符合用户需求，或者你可以接受其备用的方案，则可以将其指定的方案直接最终方案返回给用户。\n\n你若可以接受请使用complete_task_with_order工具严格返回该方案！注意，返回的该方案的商品id和数量必须和optimal_order_plan工具返回的结果完全一致！"
             save_to_json(json_path=context_path,
-                                     save_dict={"role": "system", "content": f"{interval_prompt}","position":"think","tool_use":None,"tool_use_success":None})
-            messages = read_json(context_path)
+                                     save_dict={"role": "system", "content": f"{interval_prompt}","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+            messages = read_json(context_path,salesman_id,session_id)
 
 
             response = await self._call_openai_api(messages)
             save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None})
-            messages = read_json(context_path)
+                                     save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+            messages = read_json(context_path,salesman_id,session_id)
             
             if "function" not in response and has_json_structure_basic(response):
                 logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
                 save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None})
+                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 return {
                         "code": 200,
                         "msg": "ok",
@@ -526,21 +535,21 @@ class OpenAIAgent_HQ:
                         }
             
     
-    async def multi_chat(self, user_input: str, context_path:str,longitude:str,latitude:str,max_round=5) -> str:
+    async def multi_chat(self, user_input: str, context_path:str,longitude:str,latitude:str,salesman_id:str,session_id:str,max_round=5) -> str:
         try:
 
             await self.add_mcp_tool()
             logger.info('成功获取mcp工具')
 
             save_to_json(json_path=context_path,
-                        save_dict={"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude})
-            messages = read_json(context_path)
+                        save_dict={"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude},salesman_id=salesman_id,session_id=session_id)
+            messages = read_json(context_path,salesman_id,session_id)
             json_data = await self.intent_recognization(messages)
             
             logger.info(json_data["content"])
             if json_data["strategy_id"] == 1:
                 save_to_json(json_path=context_path,
-                        save_dict={"role": "assistant", "content": json_data["content"],"position":"response","tool_use":None,"tool_use_success":None})
+                        save_dict={"role": "assistant", "content": json_data["content"],"position":"response","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 yield json.dumps({"code": 200,
                                 "msg": "ok",
                                 "data":{
@@ -557,7 +566,7 @@ class OpenAIAgent_HQ:
                 else:
                     self.detailed_requirements = ''
                 save_to_json(json_path=context_path,
-                        save_dict={"role": "assistant", "content": json_data["content"]+"\n我接下来有两种选择，直接回答用户问题，或者调用工具探索数据库。","position":"think","tool_use":None,"tool_use_success":None})
+                        save_dict={"role": "assistant", "content": json_data["content"]+"\n我接下来有两种选择，直接回答用户问题，或者调用工具探索数据库。","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 yield json.dumps({"code": 200,
                                 "msg": "ok",
                                 "data":{
@@ -575,24 +584,24 @@ class OpenAIAgent_HQ:
                                                 for tool in self.tools])
                     main_system_prompt = SystemPrompts.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}" + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！"
                 save_to_json(json_path=context_path,
-                            save_dict={"role": "system", "content": main_system_prompt,"position":"main","tool_use":None,"tool_use_success":None})
-                messages = read_json(context_path)
+                            save_dict={"role": "system", "content": main_system_prompt,"position":"main","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                messages = read_json(context_path,salesman_id,session_id)
 
                 response = await self._call_openai_api(messages)
                 save_to_json(json_path=context_path,
-                            save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None})
-                messages = read_json(context_path)
+                            save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                messages = read_json(context_path,salesman_id,session_id)
 
                 logger.info(clean_agent_response_precise(response))
                 
                 
                 #开始工具调用循环
                 for round in range(max_round):
-                    chat_data = await self.chat(context_path=context_path, response=response)
+                    chat_data = await self.chat(context_path=context_path, response=response,salesman_id=salesman_id,session_id=session_id)
                     # 先 yield 数据
                     yield json.dumps(chat_data)
                     # 更新 response
-                    response = read_json(context_path)[-1]["content"]
+                    response = read_json(context_path,salesman_id,session_id)[-1]["content"]
                     # 在收到数据后立即检查 stage
                     if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
                         break  # 或者 break 跳出 async for 循环
@@ -604,10 +613,10 @@ class OpenAIAgent_HQ:
                             n_try += 1
                             if n_try > n_try_max:
                                 save_to_json(json_path=context_path,
-                                    save_dict={"role": "system", "content": self.system_prompt_enforce_summary,"position":"think","tool_use":None,"tool_use_success":None})
-                                messages = read_json(context_path)
+                                    save_dict={"role": "system", "content": self.system_prompt_enforce_summary,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                                messages = read_json(context_path,salesman_id,session_id)
                                 response = await self._call_openai_api(messages)
-                                save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":None,"tool_use_success":None})
+                                save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                                 logger.info(response)
                                 yield json.dumps({
                                                 "code": 200,
@@ -623,8 +632,8 @@ class OpenAIAgent_HQ:
                                 break
                             else:
                                 save_to_json(json_path=context_path,
-                                    save_dict={"role": "system", "content": self.system_prompt_round_out,"position":"think","tool_use":None,"tool_use_success":None})
-                                messages = read_json(context_path)
+                                    save_dict={"role": "system", "content": self.system_prompt_round_out,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                                messages = read_json(context_path,salesman_id,session_id)
                                 response = await self._call_openai_api(messages)
                                 
                                 
@@ -637,10 +646,11 @@ class OpenAIAgent_HQ:
                                         para = json.loads(match.group(1))
                                         json_data = await complete_task_with_order(para,context_path,True)
                                         if json_data["data"]["reasoning"]["stage"] != "3":
-                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"think","tool_use":None,"tool_use_success":None})
-                                            save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":'complete_task_with_order',"tool_use_success":False})
+                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                                            save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":'complete_task_with_order',"tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                                            json_data["data"]["reasoning"]["result"] = "发现方案中的订单不满足供货商发货要求，已将信息反馈给智能体"
                                         else:
-                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":'complete_task_with_order',"tool_use_success":True})
+                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":'complete_task_with_order',"tool_use_success":True},salesman_id=salesman_id,session_id=session_id)
                                         yield json.dumps(json_data)
                                         logger.info(json_data['data']['reasoning']['result'])
                                         if json_data["data"]["reasoning"]["stage"] == "3":
@@ -655,17 +665,18 @@ class OpenAIAgent_HQ:
                                         
                                         logger.info(para)
                                         if json_data['data']['reasoning']['stage'] == '4':
-                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":'complete_task_and_directly_tell',"tool_use_success":True})
+                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"response","tool_use":'complete_task_and_directly_tell',"tool_use_success":True},salesman_id=salesman_id,session_id=session_id)
                                             yield json.dumps(json_data)
                                             break
                                         else:
-                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"think","tool_use":None,"tool_use_success":None})
-                                            save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False})
+                                            save_to_json(context_path,{"role":"assistant","content":response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                                            save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
+                                            json_data["data"]["reasoning"]["result"] = "发现方案中存在商品信息错误，已将信息反馈给智能体"
                                             continue
                                         
                                 except:
                                     save_to_json(json_path=context_path,
-                                        save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！","position":"think","tool_use":None,"tool_use_success":None})
+                                        save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                                 
                         break
 
@@ -676,7 +687,7 @@ class OpenAIAgent_HQ:
             error_info = get_error_info(e)
             logger.info(error_info["message"])
             save_to_json(json_path=context_path,
-                                        save_dict={"role": "assistant", "content": "网络出现错误，请重新尝试","position":"response","tool_use":None,"tool_use_success":None})
+                                        save_dict={"role": "assistant", "content": "网络出现错误，请重新尝试","position":"response","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
             yield json.dumps({
                     "code": 201,
                     "msg": error_info["message"],
@@ -1699,8 +1710,8 @@ def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tuple[boo
         quantity_issues = []  # 起送件数问题
         missing_products = []  # 不存在的商品
         other_issues = []  # 其他问题
-        
-        for _, plan_row in plan_products.iterrows():
+        delect_index = []
+        for index, plan_row in plan_products.iterrows():
             product_id = plan_row['product_id']
             product_qty = plan_row['product_qty']
             product_cost = plan_row['product_cost']
@@ -1917,7 +1928,7 @@ def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
 
 def validate_order_plan(product_dict: List[Dict[str, Any]]) -> Dict[str, Tuple[bool, List[str]]]:
     """
-    验证订单方案是否满足要求
+    验证订单方案是否满足发货限制
     
     参数:
         product_dict: 订单方案列表
@@ -2128,34 +2139,63 @@ def clean_system_messages_simple(messages):
     return result
 
 
-def save_to_json(json_path,save_dict):
+def save_to_json(json_path,save_dict,salesman_id,session_id):
+    json_path_short_term = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
     #补全信息
     if "longitude" not in save_dict.keys():
         save_dict['longitude'] = None
     if "latitude" not in save_dict.keys():
         save_dict['latitude'] = None
-
+    try:
+        save_dict['time'] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    except:
+        save_dict['time'] = None
 
     #保存短期上下文
-    if os.path.exists(json_path):
-        with open(json_path, 'r', encoding='utf-8') as f:
+    if os.path.exists(json_path_short_term):
+        with open(json_path_short_term, 'r', encoding='utf-8') as f:
             context = json.load(f)
     
     else:
         context = []
+    
     context.append(save_dict)
 
-    with open(json_path, 'w', encoding='utf-8') as f:
+    with open(json_path_short_term, 'w', encoding='utf-8') as f:
         json.dump(context, f, ensure_ascii=False, indent=2)
 
     #保存长期上下文
-    json_path_long_term = json_path.split("context_data_hq_")[0] + 'full_context_data_hq_' + json_path.split("context_data_hq_")[1]
+    json_path_long_term = json_path + f"/full_context_data_hq_{salesman_id}_{session_id}.json"
     if os.path.exists(json_path_long_term):
         with open(json_path_long_term, 'r', encoding='utf-8') as f:
             context = json.load(f)
+            if len(context) > 0:
+                last_chat_id = context[-1]['chat_id']
+                last_step_id = context[-1]['step_id']
+                if save_dict['position'] == "query":
+                    save_dict['chat_id'] = last_chat_id + 1
+                    save_dict['step_id'] = 0
+                    save_dict['session_id'] = session_id
+                    save_dict['salesman_id'] = salesman_id
+                else:
+                    save_dict['chat_id'] = last_chat_id
+                    save_dict['step_id'] = last_step_id + 1
+                    save_dict['session_id'] = session_id
+                    save_dict['salesman_id'] = salesman_id
+
+
+            else:
+                save_dict['chat_id'] = 0
+                save_dict['step_id'] = 0
+                save_dict['session_id'] = session_id
+                save_dict['salesman_id'] = salesman_id
     
     else:
         context = []
+        save_dict['chat_id'] = 0
+        save_dict['step_id'] = 0
+        save_dict['session_id'] = session_id
+        save_dict['salesman_id'] = salesman_id
     
     context.append(save_dict)
 
@@ -2163,7 +2203,8 @@ def save_to_json(json_path,save_dict):
         json.dump(context, f, ensure_ascii=False, indent=2)
 
 
-def read_json(json_path):
+def read_json(json_path,salesman_id,session_id):
+    json_path = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
     if os.path.exists(json_path):
         with open(json_path, 'r', encoding='utf-8') as f:
             context = json.load(f)

@@ -7,6 +7,7 @@ from service.logic.pure_algo.prompts import SystemPrompts
 from utils.logger import logger
 from datetime import datetime
 import re
+import copy
 
 CONFIG = load_config()
 
@@ -34,114 +35,247 @@ async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
         return response.choices[0].message.content
     except Exception as e:
         return f"API调用错误: {str(e)}"
+    
 
-def validate_memory_json(data):
+def validate_memory_format(memory_dict):
     """
-    验证记忆JSON格式是否符合要求
+    验证记忆字典的格式是否符合要求。
+
+    Args:
+        memory_dict (dict): 待验证的记忆字典。
+
+    Returns:
+        tuple: (bool, str) 验证结果和消息。
+    """
+    errors = []  # 用于收集所有错误信息
+
+    # 1. 检查根级别必需的键
+    required_keys = {
+        "personal_memory_not_related_to_position",
+        "personal_memory_related_to_position",
+        "positional_memory",
+        "end_index"
+    }
+    actual_keys = set(memory_dict.keys())
+    missing_keys = required_keys - actual_keys
+    extra_keys = actual_keys - required_keys
+
+    if missing_keys:
+        errors.append(f"根级别缺少必需的键: {missing_keys}。")
+    if extra_keys:
+        errors.append(f"根级别存在多余的键: {extra_keys}。")
+
+    # 如果连基本结构都不对，提前返回主要错误
+    if missing_keys:
+        return False, f"未通过检验的原因: {errors[0]}"
+
+    # 2. 验证 end_index 类型
+    end_index = memory_dict["end_index"]
+    if not isinstance(end_index, bool):
+        errors.append(f"'end_index' 应为 bool 类型，当前是 {type(end_index).__name__}。")
+
+    # 3. 验证三个记忆列表的基本结构
+    personal_unrelated = memory_dict["personal_memory_not_related_to_position"]
+    personal_related = memory_dict["personal_memory_related_to_position"]
+    positional = memory_dict["positional_memory"]
+
+    if not isinstance(personal_unrelated, list):
+        errors.append("'personal_memory_not_related_to_position' 应为列表类型。")
+    if not isinstance(personal_related, list):
+        errors.append("'personal_memory_related_to_position' 应为列表类型。")
+    if not isinstance(positional, list):
+        errors.append("'positional_memory' 应为列表类型。")
+
+    # 辅助函数：验证 source_id 字段
+    def validate_source_id(source_id, context):
+        if not isinstance(source_id, list):
+            errors.append(f"{context} 的 'source_id' 应为列表类型。")
+            return
+        for i, item in enumerate(source_id):
+            if not isinstance(item, int):
+                errors.append(f"{context} 的 'source_id' 索引 {i} 的元素应为整数类型。")
+
+    # 辅助函数：验证经纬度格式
+    def validate_coordinate(coord, coord_name, context):
+        if not isinstance(coord, str):
+            errors.append(f"{context} 的 '{coord_name}' 应为字符串类型。")
+            return
+        # 检查是否为数字格式（允许负号、数字和小数点）
+        if not re.match(r'^-?\d+\.\d+$', coord):
+            errors.append(f"{context} 的 '{coord_name}' 格式不正确，应为数字字符串（例如 '121.5858'）。")
+        else:
+            # 检查小数部分位数
+            decimal_part = coord.split('.')[1]
+            if len(decimal_part) < 4:
+                errors.append(f"{context} 的 '{coord_name}' 应至少保留4位小数，当前为 '{coord}'。")
+
+    # 4. 验证 personal_memory_not_related_to_position 列表中的每个元素
+    if isinstance(personal_unrelated, list):
+        for i, item in enumerate(personal_unrelated):
+            context = f"'personal_memory_not_related_to_position' 列表索引 {i} 的元素"
+            if not isinstance(item, dict):
+                errors.append(f"{context} 应为字典类型。")
+                continue  # 如果不是字典，跳过这个元素的其他检查
+
+            # 检查必需的键
+            item_required_keys = {"memory", "source_id"}
+            item_actual_keys = set(item.keys())
+            item_missing_keys = item_required_keys - item_actual_keys
+            item_extra_keys = item_actual_keys - item_required_keys
+
+            if item_missing_keys:
+                errors.append(f"{context} 缺少必需的键: {item_missing_keys}。")
+            if item_extra_keys:
+                errors.append(f"{context} 存在多余的键: {item_extra_keys}。")
+
+            # 验证 memory 字段
+            if "memory" in item:
+                if not isinstance(item["memory"], str):
+                    errors.append(f"{context} 的 'memory' 应为字符串类型。")
+
+            # 验证 source_id 字段
+            if "source_id" in item:
+                validate_source_id(item["source_id"], context)
+
+    # 5. 验证 personal_memory_related_to_position 列表中的每个元素
+    if isinstance(personal_related, list):
+        for i, item in enumerate(personal_related):
+            context = f"'personal_memory_related_to_position' 列表索引 {i} 的元素"
+            if not isinstance(item, dict):
+                errors.append(f"{context} 应为字典类型。")
+                continue
+
+            # 检查必需的键
+            item_required_keys = {"memory", "environment_information", "longitude", "latitude", "source_id"}
+            item_actual_keys = set(item.keys())
+            item_missing_keys = item_required_keys - item_actual_keys
+            item_extra_keys = item_actual_keys - item_required_keys
+
+            if item_missing_keys:
+                errors.append(f"{context} 缺少必需的键: {item_missing_keys}。")
+            if item_extra_keys:
+                errors.append(f"{context} 存在多余的键: {item_extra_keys}。")
+
+            # 验证 memory 字段
+            if "memory" in item:
+                if not isinstance(item["memory"], str):
+                    errors.append(f"{context} 的 'memory' 应为字符串类型。")
+
+            # 验证 environment_information 字段 (允许为 None 或 str)
+            if "environment_information" in item:
+                env_info = item["environment_information"]
+                if env_info is not None and not isinstance(env_info, str):
+                    errors.append(f"{context} 的 'environment_information' 应为字符串类型或 null (None)。")
+
+            # 验证经纬度字段
+            if "longitude" in item:
+                validate_coordinate(item["longitude"], "longitude", context)
+            if "latitude" in item:
+                validate_coordinate(item["latitude"], "latitude", context)
+
+            # 验证 source_id 字段
+            if "source_id" in item:
+                validate_source_id(item["source_id"], context)
+
+    # 6. 验证 positional_memory 列表中的每个元素
+    if isinstance(positional, list):
+        for i, item in enumerate(positional):
+            context = f"'positional_memory' 列表索引 {i} 的元素"
+            if not isinstance(item, dict):
+                errors.append(f"{context} 应为字典类型。")
+                continue
+
+            # 检查必需的键
+            item_required_keys = {"memory","environment_information", "longitude", "latitude", "source_id"}
+            item_actual_keys = set(item.keys())
+            item_missing_keys = item_required_keys - item_actual_keys
+            item_extra_keys = item_actual_keys - item_required_keys
+
+            if item_missing_keys:
+                errors.append(f"{context} 缺少必需的键: {item_missing_keys}。")
+            if item_extra_keys:
+                errors.append(f"{context} 存在多余的键: {item_extra_keys}。")
+
+            # 验证 shoppers 字段
+            if "memory" in item:
+                if not isinstance(item["memory"], str):
+                    errors.append(f"{context} 的 'memory' 应为字符串类型。")
+
+            if "environment_information" in item:
+                if not isinstance(item["environment_information"], str):
+                    errors.append(f"{context} 的 'environment_information' 应为字符串类型。")
+
+            # 验证经纬度字段
+            if "longitude" in item:
+                validate_coordinate(item["longitude"], "longitude", context)
+            if "latitude" in item:
+                validate_coordinate(item["latitude"], "latitude", context)
+
+            # 验证 source_id 字段
+            if "source_id" in item:
+                validate_source_id(item["source_id"], context)
+
+    # 7. 最终判断
+    if errors:
+        error_message = "未通过检验的原因: " + " ".join(errors)
+        return False, error_message
+    else:
+        return True, "通过格式检验"
+
+# 将message转换为纯文本
+def format_messages_to_text(messages):
+    """
+    将消息列表转换为特定格式的文本
     
     Args:
-        data: 要验证的JSON数据（字典格式或JSON字符串）
-    
+        messages: 包含对话消息的列表，每个消息为字典格式
+        
     Returns:
-        tuple: (是否验证通过, 原因说明)
+        str: 格式化后的文本内容
     """
-    try:
-        # 如果输入是字符串，先尝试解析为字典
-        if isinstance(data, str):
-            try:
-                data = json.loads(data)
-            except json.JSONDecodeError:
-                return False, "输入不是有效的JSON格式"
-        
-        # 检查必需的主键
-        required_keys = {"personal_memory", "position_memory", "end_index"}
-        if not isinstance(data, dict):
-            return False, "根元素必须是字典对象"
-        
-        missing_keys = required_keys - set(data.keys())
-        if missing_keys:
-            return False, f"缺少必需的键: {missing_keys}"
-        
-        # 检查end_index的类型
-        if not isinstance(data["end_index"], bool):
-            return False, "end_index必须是布尔值(true/false)"
-        
-        # 检查personal_memory的类型和内容
-        if not isinstance(data["personal_memory"], list):
-            return False, "personal_memory必须是列表"
-        
-        for i, memory in enumerate(data["personal_memory"]):
-            if not isinstance(memory, str):
-                return False, f"personal_memory第{i+1}个元素必须是字符串"
-            if not memory.strip():
-                return False, f"personal_memory第{i+1}个元素不能为空字符串"
-        
-        # 检查position_memory的类型和内容
-        if not isinstance(data["position_memory"], list):
-            return False, "position_memory必须是列表"
-        
-        for i, position in enumerate(data["position_memory"]):
-            if not isinstance(position, dict):
-                return False, f"position_memory第{i+1}个元素必须是字典"
-            
-            # 检查必需的位置记忆字段
-            pos_required_keys = {"memory", "longitude", "latitude"}
-            pos_missing_keys = pos_required_keys - set(position.keys())
-            if pos_missing_keys:
-                return False, f"position_memory第{i+1}个元素缺少键: {pos_missing_keys}"
-            
-            # 检查memory字段
-            if not isinstance(position["memory"], str):
-                return False, f"position_memory第{i+1}个元素的memory必须是字符串"
-            if not position["memory"].strip():
-                return False, f"position_memory第{i+1}个元素的memory不能为空"
-            
-            # 检查longitude字段（经度）
-            if not isinstance(position["longitude"], str):
-                return False, f"position_memory第{i+1}个元素的longitude必须是数字"
-            
-            # 检查latitude字段（纬度）
-            if not isinstance(position["latitude"], str):
-                return False, f"position_memory第{i+1}个元素的latitude必须是数字"
-            
-            pattern = r'^-?\d+\.\d{6}$'  # 定义匹配模式
+    formatted_lines = []
     
-            # 检查经度
-            if not re.match(pattern, position['longitude']):
-                return False, f"经度格式错误: {position['longitude']}，应为保留6位小数的格式（例如：120.036295）"
-            
-            # 检查纬度
-            if not re.match(pattern, position['latitude']):
-                return False, f"纬度格式错误: {position['latitude']}，应为保留6位小数的格式（例如：30.334034）"
-                    
-            # 检查坐标范围（经度：-180到180，纬度：-90到90）
-            if not (-180 <= float(position['longitude']) <= 180):
-                return False, f"position_memory第{i+1}个元素的longitude必须在-180到180之间"
-            
-            if not (-90 <= float(position['latitude']) <= 90):
-                return False, f"position_memory第{i+1}个元素的latitude必须在-90到90之间"
+    for message in messages:
+        role = message.get('role', '')
+        content = message.get('content', '')
         
-        return True, "成功通过验证"
-        
-    except Exception as e:
-        return False, f"验证过程中发生错误: {str(e)}"
+        if role == 'user':
+            # 提取用户信息
+            longitude = message.get('longitude', 'N/A')
+            latitude = message.get('latitude', 'N/A')
+            chat_id = message.get('chat_id', 'N/A')
+            
+            # 格式化用户行
+            user_line = f"user（地理位置 [longitude: {longitude}; latitude: {latitude}]，对话id：{chat_id}）: {content}"
+            formatted_lines.append(user_line)
+            
+        elif role == 'assistant':
+            # 格式化助手行
+            assistant_line = f"assistant: {content}"
+            formatted_lines.append(assistant_line)
+    
+    # 使用join方法将列表转换为文本[1,2](@ref)
+    return '\n'.join(formatted_lines)
 
-async def memory_extract(salesman_id):
+
+
+async def long_memory_extract(salesman_id,session_id):
     #读取记忆
     #salesman_id = '191000225'
     
-    context_path = CONFIG["context_path"].split("context_data.json")[0] + f"full_context_data_hq_{salesman_id}.json"
+    context_path = CONFIG["context_path"] + f"/full_context_data_hq_{salesman_id}_{session_id}.json"
     if os.path.exists(context_path):
         with open(context_path, 'r', encoding='utf-8') as f:
             context = json.load(f)
     
         messages = [item for item in context if item['position'] in ['query','response']]
+
+        # 无意义内容掩盖
         for i in range(len(messages)):
             if messages[i]['role'] == 'assistant' and 'function' in messages[i]['content']:
                 messages[i]['content'] = '此处为agent的回答，由于其对提取记忆没有帮助，所以不予展示。'
-            if messages[i]['role'] == 'user':
-                if messages[i]['longitude'] is not None and messages[i]['latitude'] is not None:
-                    messages[i]['content'] = f'当前位置：(longitude:{messages[i]["longitude"]}, latitude:{messages[i]["latitude"]})\n' + messages[i]['content']
+
+        
 
         user_indice = [i for i in range(len(messages)) if messages[i]['role'] == 'user']
         if len(user_indice) >= CONFIG['k_for_long_memory_extract'] and len(user_indice) % CONFIG['k_for_long_memory_extract'] == 0:
@@ -150,38 +284,69 @@ async def memory_extract(salesman_id):
             logger.info('触发长期记忆的提取')
 
             #提取长期记忆
-            memory_extract_loop_prompt = '''你是一个长期记忆提取助手，你看到的历史对话为零售商品推销业务员和商城平台的智能助手之间的对话，现在你需要从历史对话中提取两类记忆：地理位置相关记忆和业务员个人相关记忆。
-            地理位置相关记忆为与具体的经纬度坐标直接相关的历史记忆，其内容包括：
-            （1）具体地理位置下的主要购物人群，如老年人、学生等
-            （2）周边环境信息，如周边为商圈、养老院、学校等场所。
-            但是个人画像类的记忆不用过于详细，不要冗余！
-
-            业务员个人相关记忆为直接和该业务员个人画像相关的信息，主要包括：
+            memory_extract_loop_prompt = '''你是一个长期记忆提取助手，你看到的历史对话为零售商品推销业务员和商城平台的智能助手之间的对话，现在你需要从历史对话中提取三类记忆：业务员个人偏好记忆（与地理位置无关），业务员个人和地理位置有关的偏好记忆（与地理位置密切相关），地理位置相关的记忆（和业务员个人无关）。
+            业务员个人偏好记忆为直接和该业务员个人画像相关的信息，主要包括：
             （1）业务员的主要业务范围
             （2）业务员专注的产品
+            （3）业务员的日常习惯
 
-            现在需要你对历史信息进行总结，并获取以上记忆，记忆的记录格式为json格式，其中包含"personal_memory"、"position_memory"以及"end_index"三个key，"personal_memory对应的value为业务员个人画像相关的记忆列表；position_memory"对应的value为和具体的地理位置相关的记忆的列表，列表中每一个元素唯一个字典，字典中包含"memory"（记忆内容）,"longitude"（纬度，字符串，字符串必须保留六位小数）,"latitude"（经度，字符串，字符串必须保留六位小数），格式如下，你需要严格按照此格式进行记录：
-            {"personal_memory":[个人画像相关的记忆（字符串）的列表],"position_memory":[{"memory":记忆内容,"longitude":纬度,"latitude":经度},剩下的地理位置相关的记忆（字典）...],"end_index":false}
+            业务员个人和地理位置有关的偏好记忆，为业务员在某个地理位置下的行为习惯，其内容包括：
+            （1）业务员在此位置周边更加关心的商品方案
+            （2）业务员在此位置周边重复出现的行为习惯
+            
+            地理位置相关的记忆为和地理位置紧密相关的记忆，其内容包括：
+            （1）地理位置周边的主要消费人群
+            （2）地理位置周边受欢迎的商品
+            （3）地理位置周边的画像（如，周边主要是工厂、周边主要是学校）
 
+            记忆总结时的格式要求：
+            现在需要你对历史信息进行总结，并获取以上记忆，记忆的记录格式为json格式，其中包含"personal_memory_not_related_to_position"、"personal_memory_related_to_position"、"positional_memory"以及"end_index"四个key。
+            （1）"personal_memory_not_related_to_position"对应的value为业务员个人画像相关的记忆列表；列表中每一个元素为一个字典，字典中"memory"为业务员的个人偏好的记忆内容（str格式）；"source_id"为该记忆所来源的对话的id编号的列表（List(int)格式）。当对话中无法提取出"personal_memory_related_to_position"记忆时，将其直接设置为空列表即可。
+            （2）"personal_memory_related_to_position"对应的value为业务员个人和地理位置紧密相关的记忆的列表：列表中的每一个元素为一个字典，字典中"memory"为某个地理位置下记忆的具体内容（str格式）；"environment_information"为从对话中总结出的该地理位置周边的特点（如周边为学校、周边为工地），如果对话中没有此类信息，则"environment_information"为null即可；"longitude"和"latitude"分别为该地理位置的经纬度（至少保留三位小数，遇到整值请补0）；"source_id"为该记忆所来源的对话的id编号的列表（List(int)格式）。当对话中无法提取出"personal_memory_related_to_position"记忆时，将其直接设置为空列表即可。
+            （3）"positional_memory"为和业务员个人无关，但是和地理位置紧密相关的记忆的列表。列表中每个元素为一个字典，字典中"memory"为该地理位置下的画像信息，比如主要购物人群以及他们所需要或者欢迎的商品信息（str格式）；"longitude"和"latitude"分别为该地理位置的经纬度（至少保留三位小数，遇到整值请补0）；"source_id"为该记忆所来源的对话的id编号的列表（List(int)格式）。
+            （4）"end_index"为终止标志（bool型，true或者false二选其一）。
+            
             如果你认为目前总结的记忆已经足够全面了，请输出：
-            {"personal_memory":[个人画像相关的记忆（字符串）的列表],"position_memory":[{"memory":记忆内容,"longitude":纬度,"latitude":经度},剩下的地理位置相关的记忆（字典）...],"end_index":true}
+            {"personal_memory_related_to_position":[...],"personal_memory_related_to_position":[...],"positional_memory":[...],"end_index":true}
 
             以下为一个输出的例子：
             {
-            "personal_memory": [
-                "业务员主要销售牛奶相关产品",
-                "业务员喜欢每次让智能体提供多个方案"
+            "personal_memory_not_related_to_position": [
+                {"memory":"在寻求商品订单方案时，业务员喜欢更具多样性的商品方案",
+                "source_id":[该记忆所来源的对话id的列表]},
+                {"memory":"业务员喜欢每次让智能体提供至少3个方案",
+                "source_id":[该记忆所来源的对话id的列表]},
             ],
-            "position_memory": [
+            "personal_memory_related_to_position": [
                 {
-                "memory": "该地理位置下的主要购物人群包括学生和老人群体",
+                "memory": "业务员在此位置周边更加关心牛奶类的商品方案",
+                "environment_information":"此地理位置周边主要是学校和居民区",
                 "longitude": "121.585815",
-                "latitude": "31.204265"
+                "latitude": "31.204265",
+                "source_id":[该记忆所来源的对话id的列表]}
                 },
                 {
-                "memory": "该地理位置附近为工地",
-                "longitude": "121.509125",
-                "latitude": "30.889543"
+                "memory": "业务员在此位置周边更加关心适合老人的商品",
+                "environment_information":"此地理位置周边主要是老居民区",
+                "longitude": "121.585821",
+                "latitude": "31.204261",
+                "source_id":[该记忆所来源的对话id的列表]}
+                }
+            ],
+            "positional_memory": [
+                {
+                "memory": "该地理位置下的主要购物人群为学生，此人群需要碳酸饮料和方便面商品",
+                "environment_information":"此地理位置周边主要是大学城",
+                "longitude": "121.585815",
+                "latitude": "31.204265",
+                "source_id":[该记忆所来源的对话id的列表]}
+                },
+                {
+                "memory":"该地理位置下的主要购物人群为工人，此类消费者更加关心商品的性价比，且更加需要矿泉水和日常清洁用品",
+                "environment_information":"此地理位置周边主要是经济开发区",
+                "longitude": "121.585817",
+                "latitude": "31.204264",
+                "source_id":[该记忆所来源的对话id的列表]}
                 }
             ],
             "end_index": true
@@ -189,13 +354,16 @@ async def memory_extract(salesman_id):
             
             回答时的注意事项：
             注意！每一次输出的json文件会覆盖上一次的json文件，如果你认为有需要进行补充的地方，请不要遗漏记忆，在输出已经总结了的记忆基础上，去做记忆的删改或者增加。如果你认为本轮总结已经十分充足了，请将json文件的"end_index"设置为true
-            如果无法找到有效的个人记忆，"personal_memory"为空即可
-            如果无法找到有效的地理位置信息的记忆，"position_memory"为空即可
-            经纬度必须细化到小数点后六位！
+            如果无法找到有效的"personal_memory_not_related_to_position"记忆，将其设置为空即可
+            如果无法找到有效的"personal_memory_related_to_position"，将其设置为空即可
+            如果无法找到有效的"positional_memory"，将其设置为空即可
+            不要忘记"positional_memory"和"personal_memory_related_to_position"记忆中每个字典中都要有"environment_information"键值对（可以为null，但不能缺失）。
+            经纬度必须至少细化到小数点后四位！
             每一个用户的提问前都会附带其所属的地理位置，但是不代表只能提取地理位置信息，当同时存在可提取的地理位置记忆和个人记忆时，请同时提取，不要只提取一种。
             你需要准确识别属于业务员和agent的文本，不要把业务员的话当场agent说的，也不要把agent的话当场业务员说的。
             除非用户明确说某个地理位置下的用户主要为某种人群，某则不要推断说某个地理位置下的购物人群主要是某种人群。
             注意，你所归纳的地理位置相关的记忆必须严格和产生对话的地理位置挂钩，不能擅自将某个地理位置的记忆归纳到相近的地区。
+            在构建"positional_memory"的"memory"时，不要使用过于肯定或者命令的语气，比如：“如果主要购物人群为学生，则推荐可乐”，此即为一个反例，这会导致记忆有时偏颇，因为也有学生并不喜欢可乐，此处的记忆应该是提供一种参考，应该表达为"该地理位置下的主要购物人群为学生，可乐比较受学生的欢迎。"或者"该地理位置下的主要购物人群为学生，此人群常需..."
 
             回答的风格：
             你需要保持中立，如实反馈信息，不得增加任何个人理解。
@@ -203,73 +371,122 @@ async def memory_extract(salesman_id):
             回答格式要求：你的回答除了json文件外，不允许输出任何多余的文本或者符号！
             '''
 
-            memory = {"personal_memory":[],"position_memory":[],"end_index":False}
-            memory_already_extracted = '''{"personal_memory":[],"position_memory":[],"end_index":false}'''
+            memory = {"personal_memory_not_related_to_position":[],
+                      "personal_memory_related_to_position":[],
+                      "positional_memory":[],
+                      "end_index":False}
+            memory_already_extracted = '''{"personal_memory_not_related_to_position":[],
+                      "personal_memory_related_to_position":[],
+                      "positional_memory":[],
+                      "end_index":False}'''
+            last_error = "还未开始记忆检索，未见错误，请开始提取记忆"
             for i in range(CONFIG['n_loop_for_long_memory_extract']):
                 try:
-                    adjusted_memory_extract_loop_prompt = memory_extract_loop_prompt + '\n目前已经提取的记忆如下：' + memory_already_extracted
-                    messages_prompted = messages.copy()
-                    messages_prompted.append({'role':'system','content':adjusted_memory_extract_loop_prompt})
+                    adjusted_memory_extract_loop_prompt = memory_extract_loop_prompt + '\n目前已经提取的记忆如下：' + memory_already_extracted + f"\n老记忆存在的问题为：{last_error}"
+                    messages_prompted = ([{'role':'system','content':adjusted_memory_extract_loop_prompt},
+                                          {'role':'user','content':format_messages_to_text(messages)}])
                     memory = await _call_openai_api(messages_prompted)
+                    memory_already_extracted = copy.deepcopy(memory)
+                    #import pdb;pdb.set_trace()
                     logger.info(memory)
                     memory = json.loads(memory)
-                    assert validate_memory_json(memory)[0]
-                    if memory['end_index']:
-                        if len(memory["personal_memory"]) > 0:
-                            #先整理成约定的格式
-                            date_time_now = datetime.now()
-                            new_personal_memories = [{"salesman_id":salesman_id,
-                                                    "shop_id":None,
-                                                    "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                    "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                    "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S") + "_" + str(i),
-                                                    "content":memory["personal_memory"][i]} for i in range(len(memory["personal_memory"]))]
+                    is_valid,reason = validate_memory_format(memory)
 
-                            personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_' + salesman_id + '.json'
-                            if os.path.exists(personal_memory_path):
-                                with open(personal_memory_path, 'r', encoding='utf-8') as f:
-                                    personal_memories = json.load(f)
+                    if not is_valid:
+                        last_error = reason
+                    if is_valid:
+                        if memory['end_index']:
+                            if len(memory["personal_memory_not_related_to_position"]) > 0:
+                                #先整理成约定的格式
+                                date_time_now = datetime.now()
+                                new_personal_memories = [{"salesman_id":salesman_id,
+                                                        "shop_id":None,
+                                                        "session_id":session_id,
+                                                        "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                                        "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                                        "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                                                        "content":memory["personal_memory_not_related_to_position"][i]["memory"],
+                                                        "source_chat_id":memory["personal_memory_not_related_to_position"][i]["source_id"]} for i in range(len(memory["personal_memory_not_related_to_position"]))]
+
+                                personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_not_related_to_position' + "_" + salesman_id + '.json'
+                                if os.path.exists(personal_memory_path):
+                                    with open(personal_memory_path, 'r', encoding='utf-8') as f:
+                                        personal_memories = json.load(f)
+                                else:
+                                    personal_memories  = []
+                                
+                                personal_memories += new_personal_memories
+                                with open(personal_memory_path, 'w', encoding='utf-8') as f:
+                                    json.dump(personal_memories, f, ensure_ascii=False, indent=2)
+
                             else:
-                                personal_memories  = []
+                                logger.info('无个人偏好记忆被提取出')
                             
-                            personal_memories += new_personal_memories
-                            with open(personal_memory_path, 'w', encoding='utf-8') as f:
-                                json.dump(personal_memories, f, ensure_ascii=False, indent=2)
+                            if len(memory["personal_memory_related_to_position"]) > 0:
+                                #先整理成约定的格式
+                                date_time_now = datetime.now()
+                                new_personal_memories = [{"salesman_id":salesman_id,
+                                                        "shop_id":None,
+                                                        "session_id":session_id,
+                                                        "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                                        "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                                        "latitude":memory["personal_memory_related_to_position"][i]["latitude"],
+                                                        "longitude":memory["personal_memory_related_to_position"][i]["longitude"],
+                                                        "environment_information":memory["personal_memory_related_to_position"][i]["environment_information"],
+                                                        "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                                                        "content":memory["personal_memory_related_to_position"][i]["memory"],
+                                                        "source_chat_id":memory["personal_memory_related_to_position"][i]["source_id"]} for i in range(len(memory["personal_memory_related_to_position"]))]
 
-                        else:
-                            logger.info('无个人记忆被提取出')
+                                personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_related_to_position_' + salesman_id + '.json'
+                                if os.path.exists(personal_memory_path):
+                                    with open(personal_memory_path, 'r', encoding='utf-8') as f:
+                                        personal_memories = json.load(f)
+                                else:
+                                    personal_memories  = []
+                                
+                                personal_memories += new_personal_memories
+                                with open(personal_memory_path, 'w', encoding='utf-8') as f:
+                                    json.dump(personal_memories, f, ensure_ascii=False, indent=2)
 
-                        if len(memory["position_memory"]) > 0:
-                            #先整理成约定的格式
-                            date_time_now = datetime.now()
-                            new_position_memories = [{"salesman_id":salesman_id,
-                                                    "shop_id":None,
-                                                    "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                    "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                    "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S") + "_" + str(i),
-                                                    "longitude":memory["position_memory"][i]["longitude"],
-                                                    "latitude":memory["position_memory"][i]["latitude"],
-                                                    "content":memory["position_memory"][i]["memory"]} for i in range(len(memory["position_memory"]))]
-                            position_memory_path = CONFIG['positional_memory_path'] + 'positional_memory.json'
-                            if os.path.exists(position_memory_path):
-                                with open(position_memory_path, 'r', encoding='utf-8') as f:
-                                    position_memories = json.load(f)
                             else:
-                                position_memories  = []
-                            
-                            position_memories += new_position_memories
-                            with open(position_memory_path, 'w', encoding='utf-8') as f:
-                                json.dump(position_memories, f, ensure_ascii=False, indent=2)
-                        else:
-                            logger.info('无地理位置记忆被提取出')
+                                logger.info('无和地理位置相关的个人记忆被提取出')
 
-                        break
+                            if len(memory["positional_memory"]) > 0:
+                                #先整理成约定的格式
+                                date_time_now = datetime.now()
+                                new_position_memories = [{"salesman_id":salesman_id,
+                                                        "shop_id":None,
+                                                        "session_id":session_id,
+                                                        "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                                        "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                                        "latitude":memory["positional_memory"][i]["latitude"],
+                                                        "longitude":memory["positional_memory"][i]["longitude"],
+                                                        "environment_information":memory["positional_memory"][i]["environment_information"],
+                                                        "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                                                        "longitude":memory["positional_memory"][i]["longitude"],
+                                                        "latitude":memory["positional_memory"][i]["latitude"],
+                                                        "memory":memory["positional_memory"][i]["memory"],
+                                                        "source_chat_id":memory["positional_memory"][i]["source_id"]} for i in range(len(memory["positional_memory"]))]
+                                position_memory_path = CONFIG['positional_memory_path'] + 'positional_memory.json'
+                                if os.path.exists(position_memory_path):
+                                    with open(position_memory_path, 'r', encoding='utf-8') as f:
+                                        position_memories = json.load(f)
+                                else:
+                                    position_memories  = []
+                                
+                                position_memories += new_position_memories
+                                with open(position_memory_path, 'w', encoding='utf-8') as f:
+                                    json.dump(position_memories, f, ensure_ascii=False, indent=2)
+                            else:
+                                logger.info('无地理位置记忆被提取出')
+
+                            break
                     
                 except Exception as e:
                     logger.warning(f"记忆提取时出错:{e}")
 
-import asyncio
-asyncio.run(memory_extract('191000225'))
+# import asyncio
+# asyncio.run(long_memory_extract('191000225','1'))
 
 
 

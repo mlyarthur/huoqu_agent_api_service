@@ -34,11 +34,11 @@ async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
         return f"API调用错误: {str(e)}"
 
 
-async def incremental_summary(salesman_id):
+async def incremental_summary(salesman_id, session_id):
     #salesman_id = "191000223"
-    
+    #补全信息
     try:
-        context_path = CONFIG["context_path"].split(".json")[0] + f"_hq_{salesman_id}.json"
+        context_path = CONFIG["context_path"] + f"/context_data_hq_{salesman_id}_{session_id}.json"
         if os.path.exists(context_path):
             with open(context_path, 'r', encoding='utf-8') as f:
                 context = json.load(f)
@@ -63,12 +63,12 @@ async def incremental_summary(salesman_id):
                 summary = "以下为对话历史信息：\n" + summary
                 with open(context_path, 'r', encoding='utf-8') as f:
                     context = json.load(f)
-                context[:user_indice_of_k_nearest] = [{'role':'user','content':summary,'position':'summary','tool_use':None,'tool_use_success':None,"longitude":None,"latitude":None},{'role':'assistant','content':'好的，我将记住这些历史信息。','position':'response','tool_use':None,'tool_use_success':None,"longitude":None,"latitude":None}]            
+                context[:user_indice_of_k_nearest] = [{'role':'user','content':summary,'position':'summary','tool_use':None,'tool_use_success':None,"longitude":None,"latitude":None},{'role':'assistant','content':'好的，我将记住这些历史信息。','position':'response','tool_use':None,'tool_use_success':None,"longitude":None,"latitude":None}]         
                 with open(context_path, 'w', encoding='utf-8') as f:
                     json.dump(context, f, indent=4, ensure_ascii=False)
     except:
         logger.warning('短期记忆总结出错，执行备用方案')
-        context_path = CONFIG["context_path"].split(".json")[0] + f"_hq_{salesman_id}.json"
+        context_path = CONFIG["context_path"] + f"/context_data_hq_{salesman_id}_{session_id}.json"
         if os.path.exists(context_path):
             with open(context_path, 'r', encoding='utf-8') as f:
                 context = json.load(f)

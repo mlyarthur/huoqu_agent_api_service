@@ -79,9 +79,11 @@ async def search_key_word_in_products_scripts(keyword: str,categories:List[str])
         category_ids: 搜索范围，空列表表示全局搜索
     '''
     try:
-        # 1. 加载数据并过滤范围
+        # 1. 加载数据
         product_data = pd.read_csv(CONFIG["database_path"])
-        
+        # 去除库存不满足最小发货件数的商品
+        product_data = product_data[product_data['库存'] >= product_data['起送件数']]
+        # 过滤范围
         if len(categories) > 0:
             product_data = product_data.loc[product_data['二级分类'].isin(categories), :]
         
@@ -128,7 +130,7 @@ async def search_key_word_in_products_scripts(keyword: str,categories:List[str])
             # 商品列表
             result_lines.append("商品列表:")
             for index, row in group.iterrows():
-                line = f"  - 商品名称：{row['商品名称']} | 商品id：{row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']} | 起送件数：{row['起送件数']}"
+                line = f"  - 商品名称：{row['商品名称']} | 商品id：{row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']} | 起送件数：{row['起送件数']} | 库存：{row['库存']}"
                 result_lines.append(line)
             
             result_lines.append("")  # 空行分隔

@@ -33,11 +33,14 @@ async def find_products_in_second_category_scripts(
         
         # 读取数据
         product_data = pd.read_csv(CONFIG["database_path"])
+        # 去除库存不满足最小发货件数的商品
+        product_data = product_data[product_data['库存'] >= product_data['起送件数']]
+
         # 过滤数据
         filtered_data = product_data.loc[product_data['二级分类'].isin(categories), :]
         selected_columns = [
             "商品名称", "商品id", "品牌", "规格", "进价", "二级分类", 
-            "供货商ID", "供货商最小发货货值", "起送件数"
+            "供货商ID", "供货商最小发货货值", "起送件数","库存"
         ]
         product_subset = filtered_data[selected_columns]
         product_subset = product_subset.sort_values(by="供货商ID")
@@ -69,7 +72,7 @@ async def find_products_in_second_category_scripts(
             for index, row in group.iterrows():
                 line = (f"  - 商品名称：{row['商品名称']} | 商品id：{row['商品id']} | "
                        f"品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | "
-                       f"二级分类：{row['二级分类']} | 起送件数：{row['起送件数']}")
+                       f"二级分类：{row['二级分类']} | 起送件数：{row['起送件数']} | 库存：{row['库存']}")
                 result_lines.append(line)
             
             result_lines.append("")  # 空行分隔

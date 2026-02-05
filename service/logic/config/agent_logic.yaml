@@ -1,6 +1,7 @@
-context_path: "service/logic/config/context_data.json"
-database_path: "service/logic/config/synthetic_product_data_easy.csv"
+context_path: "service/logic/config"
+database_path: "service/logic/config/synthetic_product_data.csv"
 url_server: "http://localhost:8004/sse"
+memory_url: "http://localhost:8008"
 base_url: "https://api.kuai.host/v1/" 
 #"https://api.kuai.host/v1/"
 api_key: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW" 
@@ -11,8 +12,8 @@ model: 'gpt-4.1'
 k_nearest_of_short_memory: 3
 k_wait_for_summary_of_short_memory: 4
 
-k_for_long_memory_extract: 6
+k_for_long_memory_extract: 5
 n_loop_for_long_memory_extract: 3
 
-positional_memory_path: 'service/logic/config/'
-personal_memory_path: 'service/logic/config/'
+positional_memory_path: 'service/logic/pure_algo/memories/memory_data_base/positional_memory/'
+personal_memory_path: 'service/logic/pure_algo/memories/memory_data_base/personal_memory/'
