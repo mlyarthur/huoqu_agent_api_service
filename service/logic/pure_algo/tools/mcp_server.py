@@ -18,7 +18,7 @@ mcp = FastMCP("ProductCatalog")
 【调用时机】当用户询问特定类别下的商品信息、供货商情况或商品详情时使用。
 
 【参数说明】
-- categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多10个类别名称
+- categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多3个类别名称
 
 【调用格式示例】
 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
@@ -34,7 +34,7 @@ mcp = FastMCP("ProductCatalog")
 async def find_products_in_second_category(
     categories: Annotated[
         List[str], 
-        Field(description="二级分类列表，最多支持10个二级分类同时搜索")
+        Field(description="二级分类列表，最多支持3个二级分类同时搜索")
     ]
 ) -> str:
     try:
@@ -124,6 +124,34 @@ async def optimal_order_plan(
         return await optimal_order_plan_scripts(plan_dict)
     except Exception as e:
         return f"查询出错: {str(e)}"
+
+
+@mcp.tool(
+    description='''【功能】搜索业务员附近地理位置的关键事件，比如演唱会、音乐会、商业活动等。
+【调用时机】当用户询问周边事件，或者需要结合周边事件进行决策时。
+【参数说明】
+- request:对周边事件的诉求，比如："请为我提供周边事件" 
+【调用格式示例】
+工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
+用户: 周边最近会发生什么
+回答: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"request": "周边事件"}<|tool_call_end|>
+'''
+)
+async def search_event(
+    request: Annotated[
+        str, 
+        Field(description="搜索周边事件的请求")
+    ]
+) -> str:
+    try:
+        output = "根据您的请求，检索到近期附近将举办春节专场音乐会"
+        return output
+    except Exception as e:
+        return f"查询出错: {str(e)}"
+
+
+
+
 
 
 # 运行服务器

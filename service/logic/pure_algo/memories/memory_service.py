@@ -18,6 +18,7 @@ class ExtractRequest(BaseModel):
     salesman_id: str
     session_id: str
     memory_type: str
+    time:str
     priority: Optional[str] = "normal"
 
 class ExtractResponse(BaseModel):
@@ -31,7 +32,7 @@ task_status = {}
 @app.post("/memory/extract", response_model=ExtractResponse)
 async def trigger_memory_extract(request: ExtractRequest, background_tasks: BackgroundTasks):
     """触发记忆提取任务"""
-    task_id = f"{request.salesman_id}_{request.session_id}_{request.memory_type}_{hash(str(request))}"
+    task_id = f"{request.salesman_id}_{request.session_id}_{request.memory_type}_{request.time}_{hash(str(request))}"
     
     if task_id in task_status and task_status[task_id] == "running":
         raise HTTPException(status_code=409, detail="相同任务正在执行中")

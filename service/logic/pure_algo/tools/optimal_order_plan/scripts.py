@@ -207,10 +207,10 @@ def optimize_product_purchase(
     product_list: List[Dict], 
     user_budget: float,
     product_collection_constraint: List[Dict],
-    lambda_param: float = 0.2,
+    lambda_param: float = 1.0,
     lambda_variety:float = 1.0,
     lambda_commission:float = 1.0,
-    lambda_weighted = 1.0,
+    lambda_weighted = 0.2,
     lambda_collection_constraint = 2.0
 ) -> Tuple[bool, any]:
     """

@@ -22,7 +22,7 @@ async def find_products_in_second_category_scripts(
     Returns:
         格式化字符串，包含按供货商分组的商品信息和统计摘要
     """
-    max_search_num = 10
+    max_search_num = 3
     out_of_limit_prompt = ""
     
     try:

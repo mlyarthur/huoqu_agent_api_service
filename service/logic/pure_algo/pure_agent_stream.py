@@ -17,7 +17,6 @@ from openai import AsyncOpenAI
 from utils.logger import logger
 from collections import defaultdict
 import asyncio
-from mcp import ClientSession, types
 from mcp.client.sse import sse_client
 import math
 import requests
@@ -25,7 +24,7 @@ from fastmcp import Client
 from service.logic.pure_algo.prompts import SystemPrompts
 import httpx
 from datetime import datetime
-
+import portalocker
 CONFIG = load_config()
 
 
@@ -34,7 +33,7 @@ class OpenAIAgent_HQ:
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
     """
     
-    def __init__(self, base_url: str, api_key: str, model: str = "gpt-3.5-turbo"):
+    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,model: str = "gpt-3.5-turbo",):
         """
         初始化Agent
         
@@ -112,12 +111,17 @@ class OpenAIAgent_HQ:
         self.system_prompt_of_intent_recognization = SystemPrompts.system_prompt_of_intent_recognization
 
         self.system_prompt_hq = SystemPrompts.system_prompt_hq
-        self.system_prompt_hq_try_to_order_first = SystemPrompts.system_prompt_hq_try_to_order_first
         self.system_prompt_round_out = SystemPrompts.system_prompt_round_out
         self.system_prompt_enforce_summary = SystemPrompts.system_prompt_enforce_summary
 
         self.server_url = CONFIG['url_server']
         self.n_try_to_give_order = 0
+
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+
+        self.session_id = session_id
+        self.salesman_id = salesman_id
         
     async def add_mcp_tool(self):
         max_try = 5
@@ -203,8 +207,12 @@ class OpenAIAgent_HQ:
             ),
             timeout=30.0  # 超时时间，单位是秒（浮点数）
         )
-            
-            
+
+            prompt_tokens = response.usage.prompt_tokens
+            completion_tokens = response.usage.completion_tokens
+            self.prompt_tokens += prompt_tokens
+            self.completion_tokens += completion_tokens
+
             return response.choices[0].message.content
         except Exception as e:
             return f"API调用错误: {str(e)}"
@@ -229,7 +237,27 @@ class OpenAIAgent_HQ:
                 messages.append({"role": "assistant", "content": f"观察结果: {record['content']}"})
         
         return messages
-    
+    async def call_mcp_tool(self,tool_name,para):
+        try:
+            async with Client(self.server_url) as client:
+                observation = await client.call_tool(
+                    tool_name, 
+                    para,
+                    timeout=5
+                )
+
+            assert observation.content[0].text is not None
+            observation = f"调用工具 {tool_name} 观察到结果：\n{observation.content[0].text}"
+        # 首先尝试捕获你已知的特定异常
+        except (TimeoutError, ConnectionError) as e: 
+            print(f"网络相关错误: {e}")
+            observation = '网络连接问题，请检查网络后重试'
+        # 然后使用 Exception 作为最后的保障，捕获其他未预料到的错误
+        except Exception as e: 
+            print(f"工具调用出错: {e}")
+            observation = '工具调用出错，请重试'
+        return observation
+        
     async def chat(self,response, context_path:str,salesman_id:str,session_id:str) -> str:
         """
         主要聊天方法，处理用户输入并返回响应
@@ -395,15 +423,10 @@ class OpenAIAgent_HQ:
                                 #import pdb;pdb.set_trace()
                                 para = json.loads(match.group(1))
                                 #import pdb;pdb.set_trace()
-                                async with Client(self.server_url) as client:
-                                    observation = await client.call_tool(
-                                            tool["name"], 
-                                            para,
-                                            timeout = 5
-                                        )
-                                if 'name' == "optimal_order_plan":
+                                observation = await self.call_mcp_tool(tool["name"],para)
+                                if tool['name'] == "optimal_order_plan":
                                     self.optimal_plan = observation
-                                observation = f"调用工具 {tool['name']} 观察到结果：\n{observation.content[0].text}"
+                                
                                 logger.info(observation)
                                 
                                 
@@ -422,30 +445,10 @@ class OpenAIAgent_HQ:
                     
 
                     if tool_used:
-                        # 如果有工具调用，插入提示词考虑接下来的响应
-                        if "optimal_order_plan" in response:
-                            interval_prompt = SystemPrompts.system_prompt_interval_when_optimal_tool_used + self.detailed_requirements + f"\n如果你无法接受optimal_order_plan工具返回的结果或者其备用方案严重违背用户的需求，或者其发生报错，则你需要调用optimal_order_plan工具重新调整方案，使其满足需求！\n如果optimal_order_plan工具返回的结果符合用户需求，或者你可以接受其备用的方案，则可以将其指定的方案直接最终方案返回给用户。注意，optimal_order_plan工具返回的结果如下，如果需要直接形成最终方案的话不要记错了：\n{self.optimal_plan}"
-
-                        else:
-                            if self.tools:
-                                tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
-                                                            for tool in self.tools])
-                                if self.n_try_to_give_order > 0:
-                                    interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used +f'你有以下工具可以调用：{tool_descriptions}\n\n' + self.detailed_requirements
-                                else:
-                                    interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used +f'你有以下工具可以调用：{tool_descriptions}\n\n' + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！如果没有要求的话，直接把商品购买的上下限参数设置为和user_budget一致即可！"
-                                
-                            else:
-                                if self.n_try_to_give_order > 0:
-                                    interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used + self.detailed_requirements
-                                else:
-                                    interval_prompt = SystemPrompts.system_prompt_interval_when_tool_used + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！如果没有要求的话，直接把商品购买的上下限参数设置为和user_budget一致即可！"
-                        
-                        save_to_json(json_path=context_path,
-                                     save_dict={"role": "system", "content": f"{interval_prompt}","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                         messages = read_json(context_path,salesman_id,session_id)
 
                         response = await self._call_openai_api(messages)
+                        
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                         messages = read_json(context_path,salesman_id,session_id)
@@ -453,7 +456,7 @@ class OpenAIAgent_HQ:
                         if "function" not in response and has_json_structure_basic(response):
                             logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
                             save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用'},salesman_id=salesman_id,session_id=session_id)
+                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                             return {
                                     "code": 200,
                                     "msg": "ok",
@@ -491,18 +494,14 @@ class OpenAIAgent_HQ:
             
         else:
             logger.info("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
-            if self.tools:
-                tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
-                                            for tool in self.tools])
-                interval_prompt = SystemPrompts.system_prompt_interval_when_tool_not_used + f'你有以下工具可以调用：{tool_descriptions}\n\n' + self.detailed_requirements + f"\n如果你无法接受optimal_order_plan工具返回的结果或者其备用方案严重违背用户的需求，或者其发生报错，则你需要调用optimal_order_plan工具重新调整方案，使其满足需求！\n如果optimal_order_plan工具返回的结果符合用户需求，或者你可以接受其备用的方案，则可以将其指定的方案直接最终方案返回给用户。\n\n你若可以接受请使用complete_task_with_order工具严格返回该方案！注意，返回的该方案的商品id和数量必须和optimal_order_plan工具返回的结果完全一致！"
-            else:
-                interval_prompt = SystemPrompts.system_prompt_interval_when_tool_not_used + self.detailed_requirements + f"\n如果你无法接受optimal_order_plan工具返回的结果或者其备用方案严重违背用户的需求，或者其发生报错，则你需要调用optimal_order_plan工具重新调整方案，使其满足需求！\n如果optimal_order_plan工具返回的结果符合用户需求，或者你可以接受其备用的方案，则可以将其指定的方案直接最终方案返回给用户。\n\n你若可以接受请使用complete_task_with_order工具严格返回该方案！注意，返回的该方案的商品id和数量必须和optimal_order_plan工具返回的结果完全一致！"
+
+            interval_prompt = SystemPrompts.system_prompt_interval_when_tool_not_used
             save_to_json(json_path=context_path,
                                      save_dict={"role": "system", "content": f"{interval_prompt}","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
             messages = read_json(context_path,salesman_id,session_id)
 
-
             response = await self._call_openai_api(messages)
+            
             save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
             messages = read_json(context_path,salesman_id,session_id)
@@ -510,7 +509,7 @@ class OpenAIAgent_HQ:
             if "function" not in response and has_json_structure_basic(response):
                 logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
                 save_to_json(json_path=context_path,
-                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                                     save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 return {
                         "code": 200,
                         "msg": "ok",
@@ -582,7 +581,7 @@ class OpenAIAgent_HQ:
                 if self.tools:
                     tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
                                                 for tool in self.tools])
-                    main_system_prompt = SystemPrompts.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}" + self.detailed_requirements + "\n请非常注意用户对总预算以及单个商品的预算要求，在调用优化工具的时候请准确设置每个商品参数，尤其是当用户指定商品购买金额的上下限时，要为每个商品分配准确的上下限参数！注意！如果用户对商品级别的预算有要求的话，请务必设置合适的商品购买的上下限参数！"
+                    main_system_prompt = SystemPrompts.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}" + self.detailed_requirements
                 save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": main_system_prompt,"position":"main","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 messages = read_json(context_path,salesman_id,session_id)
@@ -2096,33 +2095,18 @@ def clean_system_messages_simple(messages):
     if not messages:
         return []
     
-    # 用于记录要保留的消息
-    main_system_msg = None
-    summary_system_message = None
-    no_position_system_msg = None
-    
     # 第一遍：找出要保留的两个系统消息
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-            
-        role = msg.get("role", "")
-        if role != "system":
-            continue
-            
-        # 检查是否有position键
-        if "position" in msg:
-            if msg.get("position") == "main":
-                main_system_msg = msg
-            if msg.get("position") == "summary":
-                summary_system_message = msg
-        else:
-            no_position_system_msg = msg
+    all_main_id = [i for i in range(len(messages)) if messages[i]['position'] == 'main' and messages[i]['role'] == "system"]
+    system_main_id = all_main_id[0] if len(all_main_id) > 0 else None
+
+    all_system_id = [i for i in range(len(messages)) if messages[i]['position'] != 'main' and messages[i]['role'] == "system"]
+    system_nearest_id = all_system_id[-1] if len(all_system_id) > 0 else None
+    system_save_id = [system_main_id , system_nearest_id]
     
     # 第二遍：按原始顺序构建结果
     result = []
     
-    for msg in messages:
+    for (index,msg) in enumerate(messages):
         if not isinstance(msg, dict):
             continue
             
@@ -2130,7 +2114,7 @@ def clean_system_messages_simple(messages):
         
         if role == "system":
             # 只保留我们之前标记的两条消息
-            if msg is main_system_msg or msg is summary_system_message or msg is no_position_system_msg:
+            if index in system_save_id:
                 result.append(msg)
         else:
             # 非system消息都保留
@@ -2139,9 +2123,81 @@ def clean_system_messages_simple(messages):
     return result
 
 
-def save_to_json(json_path,save_dict,salesman_id,session_id):
+# def save_to_json(json_path,save_dict,salesman_id,session_id):
+#     json_path_short_term = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
+#     #补全信息
+#     if "longitude" not in save_dict.keys():
+#         save_dict['longitude'] = None
+#     if "latitude" not in save_dict.keys():
+#         save_dict['latitude'] = None
+#     try:
+#         save_dict['time'] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+#     except:
+#         save_dict['time'] = None
+
+    
+#     if os.path.exists(json_path_short_term):
+#         with open(json_path_short_term, 'r', encoding='utf-8') as f:
+#             context = json.load(f)
+    
+#     else:
+#         context = []
+    
+#     #保存短期上下文
+#     context.append(save_dict)
+
+#     #始终保持main提示词放在最前面
+#     context_main = [item for item in context if item['position'] == 'main']
+#     context_not_main = [item for item in context if item['position'] != 'main']
+#     context_short_term = [context_main[0]] + context_not_main
+
+#     with open(json_path_short_term, 'w', encoding='utf-8') as f:
+#         json.dump(context_short_term, f, ensure_ascii=False, indent=2)
+
+#     #保存长期上下文
+#     json_path_long_term = json_path + f"/full_context_data_hq_{salesman_id}_{session_id}.json"
+#     if os.path.exists(json_path_long_term):
+#         with open(json_path_long_term, 'r', encoding='utf-8') as f:
+#             context = json.load(f)
+#             if len(context) > 0:
+#                 last_chat_id = context[-1]['chat_id']
+#                 last_step_id = context[-1]['step_id']
+#                 if save_dict['position'] == "query":
+#                     save_dict['chat_id'] = last_chat_id + 1
+#                     save_dict['step_id'] = 0
+#                     save_dict['session_id'] = session_id
+#                     save_dict['salesman_id'] = salesman_id
+#                 else:
+#                     save_dict['chat_id'] = last_chat_id
+#                     save_dict['step_id'] = last_step_id + 1
+#                     save_dict['session_id'] = session_id
+#                     save_dict['salesman_id'] = salesman_id
+
+
+#             else:
+#                 save_dict['chat_id'] = 0
+#                 save_dict['step_id'] = 0
+#                 save_dict['session_id'] = session_id
+#                 save_dict['salesman_id'] = salesman_id
+    
+#     else:
+#         context = []
+#         save_dict['chat_id'] = 0
+#         save_dict['step_id'] = 0
+#         save_dict['session_id'] = session_id
+#         save_dict['salesman_id'] = salesman_id
+    
+#     context.append(save_dict)
+
+#     with open(json_path_long_term, 'w', encoding='utf-8') as f:
+#         json.dump(context, f, ensure_ascii=False, indent=2)
+
+
+
+def save_to_json(json_path, save_dict, salesman_id, session_id):
     json_path_short_term = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
-    #补全信息
+    
+    # 补全信息
     if "longitude" not in save_dict.keys():
         save_dict['longitude'] = None
     if "latitude" not in save_dict.keys():
@@ -2151,71 +2207,102 @@ def save_to_json(json_path,save_dict,salesman_id,session_id):
     except:
         save_dict['time'] = None
 
-    #保存短期上下文
-    if os.path.exists(json_path_short_term):
-        with open(json_path_short_term, 'r', encoding='utf-8') as f:
-            context = json.load(f)
+    # 处理短期上下文文件（使用文件锁）
+    short_term_lock_path = json_path_short_term + ".lock"
     
-    else:
-        context = []
-    
-    context.append(save_dict)
+    # 创建文件锁并等待获取锁（阻塞模式）
+    with portalocker.Lock(short_term_lock_path, mode='w', flags=portalocker.LOCK_EX) as lock_file:
+        if os.path.exists(json_path_short_term):
+            with open(json_path_short_term, 'r', encoding='utf-8') as f:
+                # 对读取操作也加锁以确保一致性
+                portalocker.lock(f, portalocker.LOCK_SH)
+                context = json.load(f)
+                portalocker.unlock(f)
+        else:
+            context = []
+        
+        # 保存短期上下文
+        context.append(save_dict)
 
-    with open(json_path_short_term, 'w', encoding='utf-8') as f:
-        json.dump(context, f, ensure_ascii=False, indent=2)
+        # 始终保持main提示词放在最前面
+        context_main = [item for item in context if item['position'] == 'main']
+        context_not_main = [item for item in context if item['position'] != 'main']
+        context_short_term = [context_main[0]] + context_not_main if context_main else context_not_main
 
-    #保存长期上下文
+        with open(json_path_short_term, 'w', encoding='utf-8') as f:
+            # 获取排他锁以确保写入安全
+            portalocker.lock(f, portalocker.LOCK_EX)
+            json.dump(context_short_term, f, ensure_ascii=False, indent=2)
+            f.flush()  # 确保数据写入磁盘
+            os.fsync(f.fileno())  # 强制同步到磁盘
+            portalocker.unlock(f)
+
+    # 处理长期上下文文件（使用文件锁）
     json_path_long_term = json_path + f"/full_context_data_hq_{salesman_id}_{session_id}.json"
-    if os.path.exists(json_path_long_term):
-        with open(json_path_long_term, 'r', encoding='utf-8') as f:
-            context = json.load(f)
-            if len(context) > 0:
-                last_chat_id = context[-1]['chat_id']
-                last_step_id = context[-1]['step_id']
-                if save_dict['position'] == "query":
-                    save_dict['chat_id'] = last_chat_id + 1
+    long_term_lock_path = json_path_long_term + ".lock"
+    
+    # 创建文件锁并等待获取锁（阻塞模式）
+    with portalocker.Lock(long_term_lock_path, mode='w', flags=portalocker.LOCK_EX) as lock_file:
+        if os.path.exists(json_path_long_term):
+            with open(json_path_long_term, 'r', encoding='utf-8') as f:
+                # 对读取操作加锁
+                portalocker.lock(f, portalocker.LOCK_SH)
+                context = json.load(f)
+                portalocker.unlock(f)
+                
+                if len(context) > 0:
+                    last_chat_id = context[-1]['chat_id']
+                    last_step_id = context[-1]['step_id']
+                    if save_dict['position'] == "query":
+                        save_dict['chat_id'] = last_chat_id + 1
+                        save_dict['step_id'] = 0
+                        save_dict['session_id'] = session_id
+                        save_dict['salesman_id'] = salesman_id
+                    else:
+                        save_dict['chat_id'] = last_chat_id
+                        save_dict['step_id'] = last_step_id + 1
+                        save_dict['session_id'] = session_id
+                        save_dict['salesman_id'] = salesman_id
+                else:
+                    save_dict['chat_id'] = 0
                     save_dict['step_id'] = 0
                     save_dict['session_id'] = session_id
                     save_dict['salesman_id'] = salesman_id
-                else:
-                    save_dict['chat_id'] = last_chat_id
-                    save_dict['step_id'] = last_step_id + 1
-                    save_dict['session_id'] = session_id
-                    save_dict['salesman_id'] = salesman_id
+        else:
+            context = []
+            save_dict['chat_id'] = 0
+            save_dict['step_id'] = 0
+            save_dict['session_id'] = session_id
+            save_dict['salesman_id'] = salesman_id
+        
+        context.append(save_dict)
+
+        with open(json_path_long_term, 'w', encoding='utf-8') as f:
+            # 获取排他锁以确保写入安全
+            portalocker.lock(f, portalocker.LOCK_EX)
+            json.dump(context, f, ensure_ascii=False, indent=2)
+            f.flush()  # 确保数据写入磁盘
+            os.fsync(f.fileno())  # 强制同步到磁盘
+            portalocker.unlock(f)
 
 
-            else:
-                save_dict['chat_id'] = 0
-                save_dict['step_id'] = 0
-                save_dict['session_id'] = session_id
-                save_dict['salesman_id'] = salesman_id
+def read_json(json_path, salesman_id, session_id):
+    """带锁的JSON读取函数"""
+    json_file_path = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
     
+    if os.path.exists(json_file_path):
+        with open(json_file_path, 'r', encoding='utf-8') as f:
+            # 获取共享锁（允许多个进程同时读取）[6](@ref)
+            portalocker.lock(f, portalocker.LOCK_SH)
+            try:
+                context = json.load(f)
+                
+                context = clean_system_messages_simple(context)
+                return context
+            finally:
+                portalocker.unlock(f)
     else:
-        context = []
-        save_dict['chat_id'] = 0
-        save_dict['step_id'] = 0
-        save_dict['session_id'] = session_id
-        save_dict['salesman_id'] = salesman_id
-    
-    context.append(save_dict)
-
-    with open(json_path_long_term, 'w', encoding='utf-8') as f:
-        json.dump(context, f, ensure_ascii=False, indent=2)
-
-
-def read_json(json_path,salesman_id,session_id):
-    json_path = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
-    if os.path.exists(json_path):
-        with open(json_path, 'r', encoding='utf-8') as f:
-            context = json.load(f)
-        context = clean_system_messages_simple(context)[-40:]
-        # if len(context) > 100:
-        #     context = context[-100:]
-
-    else:
-        context = []
-    
-    return context
+        return []
 
 
 def get_error_info(e: Exception) -> dict:

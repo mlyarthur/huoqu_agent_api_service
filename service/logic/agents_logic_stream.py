@@ -13,6 +13,7 @@ import asyncio
 from service.logic.config.load_config import load_config
 from utils.reply import reply
 import requests
+from service.logic.pure_algo.memories.memory_extract_requests import send_memory_extract_requessts
 CONFIG = load_config()
 
 
@@ -270,7 +271,9 @@ async def huoqu_generate_products_agent(salesman_id, session_id,keyword,longitud
     agent_hq = OpenAIAgent_HQ(
         base_url=CONFIG['base_url'],#https://api.lkeap.cloud.tencent.com/v1",
         api_key=CONFIG['api_key'],
-        model=CONFIG['model']
+        model=CONFIG['model'],
+        salesman_id = salesman_id,
+        session_id = session_id
     )
 
     # agent_hq = OpenAIAgent_HQ(
@@ -280,39 +283,32 @@ async def huoqu_generate_products_agent(salesman_id, session_id,keyword,longitud
     #     function_map=function_map
     # )
     
-    
-
     async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=12,longitude=longitude,latitude=latitude,salesman_id=salesman_id,session_id=session_id):
         yield result
     
-    #进行短期记忆提取
-    #await incremental_summary(salesman_id)
-    # await memory_extract(salesman_id)
-    try:
-        logger.info('发送长期记忆请求')
-        payload = {"salesman_id": salesman_id, "session_id": session_id,"memory_type":"long_memory_for_salesman"}
-        trigger_response = requests.post(f"{CONFIG['memory_url']}/memory/extract", json=payload, timeout=30)
-        trigger_response.raise_for_status() # 如果状态码不是200，将抛出异常
-        trigger_data = trigger_response.json()
-        task_id = trigger_data['task_id']
-        print(f"✅ 任务已触发，任务ID: {task_id}")
-        
-    except requests.exceptions.RequestException as e:
-        print(f"❌ 触发任务时发生错误: {e}")
-        return
+    # 请求长短期记忆系统
+    send_memory_extract_requessts(salesman_id,session_id)
     
-    try:
-        logger.info('发送短期记忆请求')
-        payload = {"salesman_id": salesman_id, "session_id": session_id,"memory_type":"short_memory_for_salesman"}
-        trigger_response = requests.post(f"{CONFIG['memory_url']}/memory/extract", json=payload, timeout=30)
-        trigger_response.raise_for_status() # 如果状态码不是200，将抛出异常
-        trigger_data = trigger_response.json()
-        task_id = trigger_data['task_id']
-        print(f"✅ 任务已触发，任务ID: {task_id}")
-        
-    except requests.exceptions.RequestException as e:
-        print(f"❌ 触发任务时发生错误: {e}")
-        return
+
+    excution_data_new = {"prompt_tokens":agent_hq.prompt_tokens,
+                     "completion_tokens":agent_hq.completion_tokens}
+    excution_save_path = CONFIG["context_path"] + f"/excution_data_{salesman_id}_{session_id}.json"
+    if os.path.exists(excution_save_path):
+        with open(excution_save_path, 'r', encoding='utf-8') as file:
+            excution_data = json.load(file)
+    else:
+        excution_data = []
+
+    excution_data.append(excution_data_new)
+
+    with open(excution_save_path, 'w', encoding='utf-8') as f:
+        json.dump(excution_data, f, indent=4, ensure_ascii=False)  # indent=4 表示使用4个空格缩进
+
+    
+
+
+
+    return
 
 
 async def main():
@@ -348,6 +344,7 @@ async def main():
     #我想设计一个方案，同时包含伊利牛奶、旺仔牛奶、三元牛奶，预算1600元，伊利牛奶花费1000元左右，三元300元左右，旺仔300元左右
     #你好，我需要方便面、碳酸饮料、纯牛奶、日常清洁用品，共5000元预算，附近都是老年人，便面、碳酸饮料、纯牛奶需要大量进货，日常清洁用品少进一点就好（不超过1000元）
     #我需要方便面和碳酸饮料，预算5000元，面向学生，至少三个方案，单个商品的花销不能超过400元
+    #为我查询近期附近有什么活动，并结合该事件推荐一些平台上可能卖的比较好的商品
 
     # 重难点
     #你好，我需要方便面、碳酸饮料、纯牛奶、日常清洁用品，共5000元预算，附近都是老年人，便面、碳酸饮料、纯牛奶需要大量进货，日常清洁用品少进一点就好（总共不超过1000元），每一个商品的进货金额不要超过400元。给我三个方案。
@@ -358,8 +355,10 @@ async def main():
     #我需要购买方便面和牛奶三种预算不同的方案，第一种方案预算2000，需要1000元牛奶+1000元方便面；方案二预算3000，需要2000元方便面，1000元牛奶；方案三预算4000，需要3000元方便面+1000元牛奶。面向学生。每一种方案都请提供多种商品
     #我需要购买碳酸饮料和清洁用品三种预算不同的方案，第一种方案预算2000，需要碳酸饮料和清洁用品，碳酸饮料1000元，清洁用品1000元；方案二预算3000，需要碳酸饮料；方案三预算4000，需要清洁用品1000元外加3000元碳酸饮料。面向学生。每一种方案都请提供多种商品
     #我有3000元预算，购买清洁用品和碳酸饮料，其中碳酸饮料不要超过500元，面向学生
+
     
-    # # """主函数，自动遍历所有 yield"""
+    
+    # """主函数，自动遍历所有 yield"""
     # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     # # ✅ 使用 async for 自动遍历所有 yield
@@ -368,9 +367,9 @@ async def main():
     # role_list = []
     # #1236019可以用来研究一下方案格式的问题
     # async for result in huoqu_generate_products_agent(
-    #     salesman_id="191000050",
+    #     salesman_id="191000225",
     #     session_id = "1",
-    #     keyword="我需要购买碳酸饮料和清洁用品三种预算不同的方案，第一种方案预算2000，需要碳酸饮料和清洁用品，碳酸饮料1000元，清洁用品1000元；方案二预算3000，需要碳酸饮料；方案三预算4000，需要清洁用品1000元外加3000元碳酸饮料。面向学生。每一种方案都请提供多种商品",
+    #     keyword="我查询近期附近有什么活动，并结合该事件推荐一些平台上可能卖的比较好的商品",
     #     longitude='120.036295',
     #     latitude='30.334034'
     # #我订单中的商品来自哪个供货商，我需要进行核查"
@@ -387,8 +386,9 @@ async def main():
     # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
 
-    #从预先准备的问题中序贯输入模型
+    # #从预先准备的问题中序贯输入模型
     from service.logic.test_examples import TEST_EXAMPLE as test_examples
+    
     for example in test_examples:
         print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
         async for result in huoqu_generate_products_agent(

@@ -8,8 +8,13 @@ from utils.logger import logger
 from datetime import datetime
 import re
 import copy
-
+import portalocker
+from service.logic.pure_algo.memories.long_memory_hq.embeding_model import TextEmbedder
+import numpy as np
 CONFIG = load_config()
+
+embedder = TextEmbedder(model_path=CONFIG["embeding_model_path"])
+
 
 async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
     """
@@ -36,6 +41,40 @@ async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
     except Exception as e:
         return f"API调用错误: {str(e)}"
     
+def batch_cosine_similarity(new_memories, old_memories):
+    """
+    批量计算新旧记忆之间的余弦相似度
+    
+    参数:
+        new_memories: 新记忆嵌入向量 (n维向量或n×d矩阵)
+        old_memories: 旧记忆嵌入向量 (m×d矩阵)
+    
+    返回:
+        相似度矩阵或单个相似度值
+    """
+    # 确保输入为numpy数组
+    new_memories = np.asarray(new_memories)
+    old_memories = np.asarray(old_memories)
+    
+    # 如果新记忆是单个向量，扩展为二维
+    if new_memories.ndim == 1:
+        new_memories = new_memories.reshape(1, -1)
+    
+    # 计算点积
+    dot_products = np.dot(new_memories, old_memories.T)
+    
+    # 计算范数
+    norms_new = np.linalg.norm(new_memories, axis=1, keepdims=True)
+    norms_old = np.linalg.norm(old_memories, axis=1, keepdims=True)
+    
+    # 计算余弦相似度
+    similarities = dot_products / (norms_new * norms_old.T)
+    
+    # 处理可能的除零情况
+    similarities = np.nan_to_num(similarities, nan=0.0, posinf=0.0, neginf=0.0)
+    
+    return similarities
+
 
 def validate_memory_format(memory_dict):
     """
@@ -165,7 +204,7 @@ def validate_memory_format(memory_dict):
             if "environment_information" in item:
                 env_info = item["environment_information"]
                 if env_info is not None and not isinstance(env_info, str):
-                    errors.append(f"{context} 的 'environment_information' 应为字符串类型或 null (None)。")
+                    errors.append(f"{context} 的 'environment_information' 应为字符串类型或 null 。")
 
             # 验证经纬度字段
             if "longitude" in item:
@@ -202,8 +241,8 @@ def validate_memory_format(memory_dict):
                     errors.append(f"{context} 的 'memory' 应为字符串类型。")
 
             if "environment_information" in item:
-                if not isinstance(item["environment_information"], str):
-                    errors.append(f"{context} 的 'environment_information' 应为字符串类型。")
+                if item["environment_information"] is not None and item["environment_information"] is not isinstance(item["environment_information"], str):
+                    errors.append(f"{context} 的 'environment_information' 应为字符串类型或者null。")
 
             # 验证经纬度字段
             if "longitude" in item:
@@ -265,8 +304,14 @@ async def long_memory_extract(salesman_id,session_id):
     
     context_path = CONFIG["context_path"] + f"/full_context_data_hq_{salesman_id}_{session_id}.json"
     if os.path.exists(context_path):
+        # 读取JSON文件时添加进程锁
         with open(context_path, 'r', encoding='utf-8') as f:
-            context = json.load(f)
+            # 获取共享锁（读锁），允许其他进程同时读取但阻止写入[1,2](@ref)
+            portalocker.lock(f, portalocker.LOCK_SH)
+            try:
+                context = json.load(f)
+            finally:
+                portalocker.unlock(f)  # 读取完成后立即释放锁[1](@ref
     
         messages = [item for item in context if item['position'] in ['query','response']]
 
@@ -279,6 +324,7 @@ async def long_memory_extract(salesman_id,session_id):
 
         user_indice = [i for i in range(len(messages)) if messages[i]['role'] == 'user']
         if len(user_indice) >= CONFIG['k_for_long_memory_extract'] and len(user_indice) % CONFIG['k_for_long_memory_extract'] == 0:
+        #if len(user_indice) > 0:
             messages = messages[user_indice[-CONFIG['k_for_long_memory_extract']]:]
             
             logger.info('触发长期记忆的提取')
@@ -336,7 +382,7 @@ async def long_memory_extract(salesman_id,session_id):
             "positional_memory": [
                 {
                 "memory": "该地理位置下的主要购物人群为学生，此人群需要碳酸饮料和方便面商品",
-                "environment_information":"此地理位置周边主要是大学城",
+                "environment_information":null,
                 "longitude": "121.585815",
                 "latitude": "31.204265",
                 "source_id":[该记忆所来源的对话id的列表]}
@@ -357,13 +403,15 @@ async def long_memory_extract(salesman_id,session_id):
             如果无法找到有效的"personal_memory_not_related_to_position"记忆，将其设置为空即可
             如果无法找到有效的"personal_memory_related_to_position"，将其设置为空即可
             如果无法找到有效的"positional_memory"，将其设置为空即可
-            不要忘记"positional_memory"和"personal_memory_related_to_position"记忆中每个字典中都要有"environment_information"键值对（可以为null，但不能缺失）。
             经纬度必须至少细化到小数点后四位！
             每一个用户的提问前都会附带其所属的地理位置，但是不代表只能提取地理位置信息，当同时存在可提取的地理位置记忆和个人记忆时，请同时提取，不要只提取一种。
             你需要准确识别属于业务员和agent的文本，不要把业务员的话当场agent说的，也不要把agent的话当场业务员说的。
             除非用户明确说某个地理位置下的用户主要为某种人群，某则不要推断说某个地理位置下的购物人群主要是某种人群。
             注意，你所归纳的地理位置相关的记忆必须严格和产生对话的地理位置挂钩，不能擅自将某个地理位置的记忆归纳到相近的地区。
             在构建"positional_memory"的"memory"时，不要使用过于肯定或者命令的语气，比如：“如果主要购物人群为学生，则推荐可乐”，此即为一个反例，这会导致记忆有时偏颇，因为也有学生并不喜欢可乐，此处的记忆应该是提供一种参考，应该表达为"该地理位置下的主要购物人群为学生，可乐比较受学生的欢迎。"或者"该地理位置下的主要购物人群为学生，此人群常需..."
+
+            非常注意：
+            不要忘记"positional_memory"和"personal_memory_related_to_position"记忆中每个字典中都要有"environment_information"键值对（在无法提取附近地理位置信息时，其值需要为null，不能写"暂无环境特征描述"）。
 
             回答的风格：
             你需要保持中立，如实反馈信息，不得增加任何个人理解。
@@ -394,91 +442,15 @@ async def long_memory_extract(salesman_id,session_id):
 
                     if not is_valid:
                         last_error = reason
+                        logger.warning(last_error)
                     if is_valid:
                         if memory['end_index']:
-                            if len(memory["personal_memory_not_related_to_position"]) > 0:
-                                #先整理成约定的格式
-                                date_time_now = datetime.now()
-                                new_personal_memories = [{"salesman_id":salesman_id,
-                                                        "shop_id":None,
-                                                        "session_id":session_id,
-                                                        "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                        "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                        "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
-                                                        "content":memory["personal_memory_not_related_to_position"][i]["memory"],
-                                                        "source_chat_id":memory["personal_memory_not_related_to_position"][i]["source_id"]} for i in range(len(memory["personal_memory_not_related_to_position"]))]
+                            await extract_personal_memory_not_related_to_position(memory,salesman_id,session_id)
 
-                                personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_not_related_to_position' + "_" + salesman_id + '.json'
-                                if os.path.exists(personal_memory_path):
-                                    with open(personal_memory_path, 'r', encoding='utf-8') as f:
-                                        personal_memories = json.load(f)
-                                else:
-                                    personal_memories  = []
-                                
-                                personal_memories += new_personal_memories
-                                with open(personal_memory_path, 'w', encoding='utf-8') as f:
-                                    json.dump(personal_memories, f, ensure_ascii=False, indent=2)
+                            await extract_personal_memory_related_to_position(memory,salesman_id,session_id)
 
-                            else:
-                                logger.info('无个人偏好记忆被提取出')
+                            await extract_positional_memory(memory,salesman_id,session_id)
                             
-                            if len(memory["personal_memory_related_to_position"]) > 0:
-                                #先整理成约定的格式
-                                date_time_now = datetime.now()
-                                new_personal_memories = [{"salesman_id":salesman_id,
-                                                        "shop_id":None,
-                                                        "session_id":session_id,
-                                                        "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                        "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                        "latitude":memory["personal_memory_related_to_position"][i]["latitude"],
-                                                        "longitude":memory["personal_memory_related_to_position"][i]["longitude"],
-                                                        "environment_information":memory["personal_memory_related_to_position"][i]["environment_information"],
-                                                        "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
-                                                        "content":memory["personal_memory_related_to_position"][i]["memory"],
-                                                        "source_chat_id":memory["personal_memory_related_to_position"][i]["source_id"]} for i in range(len(memory["personal_memory_related_to_position"]))]
-
-                                personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_related_to_position_' + salesman_id + '.json'
-                                if os.path.exists(personal_memory_path):
-                                    with open(personal_memory_path, 'r', encoding='utf-8') as f:
-                                        personal_memories = json.load(f)
-                                else:
-                                    personal_memories  = []
-                                
-                                personal_memories += new_personal_memories
-                                with open(personal_memory_path, 'w', encoding='utf-8') as f:
-                                    json.dump(personal_memories, f, ensure_ascii=False, indent=2)
-
-                            else:
-                                logger.info('无和地理位置相关的个人记忆被提取出')
-
-                            if len(memory["positional_memory"]) > 0:
-                                #先整理成约定的格式
-                                date_time_now = datetime.now()
-                                new_position_memories = [{"salesman_id":salesman_id,
-                                                        "shop_id":None,
-                                                        "session_id":session_id,
-                                                        "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                        "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
-                                                        "latitude":memory["positional_memory"][i]["latitude"],
-                                                        "longitude":memory["positional_memory"][i]["longitude"],
-                                                        "environment_information":memory["positional_memory"][i]["environment_information"],
-                                                        "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
-                                                        "longitude":memory["positional_memory"][i]["longitude"],
-                                                        "latitude":memory["positional_memory"][i]["latitude"],
-                                                        "memory":memory["positional_memory"][i]["memory"],
-                                                        "source_chat_id":memory["positional_memory"][i]["source_id"]} for i in range(len(memory["positional_memory"]))]
-                                position_memory_path = CONFIG['positional_memory_path'] + 'positional_memory.json'
-                                if os.path.exists(position_memory_path):
-                                    with open(position_memory_path, 'r', encoding='utf-8') as f:
-                                        position_memories = json.load(f)
-                                else:
-                                    position_memories  = []
-                                
-                                position_memories += new_position_memories
-                                with open(position_memory_path, 'w', encoding='utf-8') as f:
-                                    json.dump(position_memories, f, ensure_ascii=False, indent=2)
-                            else:
-                                logger.info('无地理位置记忆被提取出')
 
                             break
                     
@@ -489,15 +461,261 @@ async def long_memory_extract(salesman_id,session_id):
 # asyncio.run(long_memory_extract('191000225','1'))
 
 
+async def extract_personal_memory_not_related_to_position(memory,salesman_id,session_id):
+    if len(memory["personal_memory_not_related_to_position"]) > 0:
+        #循环整理记忆，决定记忆的去留
+        personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_not_related_to_position' + "_" + salesman_id + '.json'
+        
+        if os.path.exists(personal_memory_path):
+            with open(personal_memory_path, 'r', encoding='utf-8') as f:
+                personal_memories = json.load(f)
+        else:
+            personal_memories  = []
+
+        if len(personal_memories) == 0:
+            embeding_new_memory_np = embedder.embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
+            embeding_new_memory_list = embeding_new_memory_np.tolist()
+            #先整理成约定的格式
+            date_time_now = datetime.now()
+            new_personal_memories = [{"salesman_id":salesman_id,
+                                    "shop_id":None,
+                                    "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                    "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                    "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                                    "content":memory["personal_memory_not_related_to_position"][i]["memory"],
+                                    "embeding":embeding_new_memory_list[i]} for i in range(len(memory["personal_memory_not_related_to_position"]))]
+
+
+            with open(personal_memory_path, 'w', encoding='utf-8') as f:
+                json.dump(new_personal_memories, f, ensure_ascii=False, indent=2)
+        
+        else:#进行多轮的记忆对比和替换
+            embeding_new_memory_np = embedder.embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
+            embeding_old_memory_np = np.asarray([item["embeding"] for item in personal_memories])
+            sim_matrix = batch_cosine_similarity(embeding_new_memory_np,embeding_old_memory_np)
+
+
+            for i in range(len(embeding_new_memory_np)):
+                date_time_now = datetime.now()
+                sim_matrix = batch_cosine_similarity(embeding_new_memory_np,embeding_old_memory_np)
+                topk = min(5,len(embeding_old_memory_np))
+                top_sim_memories_id = np.argsort(sim_matrix[i])[-topk:][::-1].tolist()
+                top_sim_memories = [personal_memories[i]["content"] for i in top_sim_memories_id]
+                old_memories_string = ""
+                for id, mem in enumerate(top_sim_memories):
+                    old_memories_string += f"id：{int(top_sim_memories_id[id])}\n{mem}\n\n"
+                user_prompt = f'''以下为老记忆及其对应的id：\n{old_memories_string}\n\n以下为新记忆:\n{memory["personal_memory_not_related_to_position"][i]["memory"]}'''
+                
+                #对每一条新的记忆检索相似度最高的5个老记忆
+                #调用llm，让其决定是用新记忆更换老记忆
+                system_prompt = '''你是一个记忆整理助手，你将看到新记忆和这条新记忆有潜在联系的老记忆，你有三种操作手段：
+                （1）用新记忆替换老记忆
+                你可以将指定的老记忆替换为新记忆，你若如此做，输出格式需要严格遵守如下格式：
+                <replace><old_memory_id>老记忆的id(int格式)<old_memory_id>
+
+                （2）重写老记忆
+                你可以将指定id的老记忆进行重写，输出的老记忆的列表的长度需要等于输入的老记忆id列表的长度，输出格式需要严格遵守如下格式：
+                <rewrite><old_memories_id>老记忆的id列表(List(int)格式)<old_memory_id><new_memories>重写后的记忆的内容的列表（List(str)格式）<new_memories>
+
+                （3）删除不合适的老记忆
+                你可以删除指定id的老记忆，输出格式需要严格遵守如下格式：
+                <delect><old_memories_id>老记忆的id列表(List(int)格式)<old_memory_id>
+
+                （4）新增新记忆
+                你可以将本条新记忆直接加入到记忆列表中，输出格式需要严格遵守如下格式：
+                <add>
+
+                非常注意，你需要严格按照以上规定的格式运行！不能加入任何额外的字符或修改任何格式！
+                '''
+
+                messages = [{"role":"system","content":system_prompt},
+                            {"role":"user","content":user_prompt}]
+                
+                response = await _call_openai_api(messages)
+
+                try:
+                    if "<rewrite>" in response:
+                        pattern = re.compile(r'<old_memories_id>(.*?)<old_memory_id>')
+                        match = pattern.search(response)
+                        if match:
+                            old_memories_ids = eval(match.group(1))
+                            assert isinstance(old_memories_ids, list)
+                            assert all(isinstance(item, int) for item in old_memories_ids)
+
+
+                            pattern = re.compile(r'<new_memories>(.*?)<new_memories>')
+                            match = pattern.search(response)
+                            rewrite_memories = eval(match.group(1))
+                            assert isinstance(rewrite_memories, list)
+                            assert all(isinstance(item, str) for item in rewrite_memories)
+
+                            assert len(old_memories_ids) == len(rewrite_memories)
+                            assert all(item in top_sim_memories_id for item in old_memories_ids)
+
+                            for id in range(len(old_memories_ids)):
+                                personal_memories[old_memories_ids[id]]['content'] = rewrite_memories[id]
+                                personal_memories[old_memories_ids[id]]['update_time'] = date_time_now.strftime("%Y-%m-%d %H:%M:%S")
+                            
+                            # 对更新后的老记忆重新计算embeding
+                            embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
+                            logger.info(f'成功重写记忆ID: {old_memories_ids}')
+
+                except:
+                    logger.warning(f'进行记忆重写时出错，放弃对该记忆进行调整，错误的格式为：\n{response}') 
+
+                try:
+                    if "<replace>" in response:
+                        # 提取要替换的老记忆ID
+                        pattern = re.compile(r'<old_memory_id>(.*?)<old_memory_id>')
+                        match = pattern.search(response)
+                        if match:
+                            old_memory_id = int(match.group(1))
+                            
+                            # 验证ID有效性
+                            assert 0 <= old_memory_id < len(personal_memories)
+                            assert old_memory_id in top_sim_memories_id
+                            
+                            # 执行替换操作
+                            personal_memories[old_memory_id]['content'] = memory["personal_memory_not_related_to_position"][i]["memory"]
+                            personal_memories[old_memory_id]['update_time'] = date_time_now.strftime("%Y-%m-%d %H:%M:%S")
+                            
+                            # 重新计算嵌入向量
+                            embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
+                            
+                            logger.info(f'成功替换记忆ID: {old_memory_id}')
+
+                except:
+                    logger.warning(f'进行记忆替换时出错，错误的格式为：\n{response}') 
+                
+                try:
+                    if "<delect>" in response:
+                        # 提取要删除的老记忆ID列表
+                        pattern = re.compile(r'<old_memories_id>(.*?)<old_memory_id>')
+                        match = pattern.search(response)
+                        if match:
+                            old_memories_ids = eval(match.group(1))
+                            
+                            # 验证ID列表的有效性
+                            assert isinstance(old_memories_ids, list)
+                            assert all(isinstance(item, int) for item in old_memories_ids)
+                            assert all(0 <= item < len(personal_memories) for item in old_memories_ids)
+                            assert all(item in top_sim_memories_id for item in old_memories_ids)
+                            
+                            # 按索引从大到小排序，避免删除时索引错位
+                            old_memories_ids.sort(reverse=True)
+                            
+                            # 执行删除操作
+                            for memory_id in old_memories_ids:
+                                del personal_memories[memory_id]  # 使用del语句删除指定索引的元素[1,2](@ref)
+                            
+                            # 重新计算嵌入向量
+                            embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
+                            
+                            logger.info(f'成功删除记忆ID: {old_memories_ids}')
+
+                except:
+                    logger.warning(f'进行记忆替换时出错，错误的格式为：\n{response}') 
+                
+                try:
+                    if "<add>" in response:
+                        # 创建新记忆对象
+                        date_time_now = datetime.now()
+                        new_memory = {
+                            "salesman_id": salesman_id,
+                            "shop_id": None,
+                            "update_time": date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                            "record_time": date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                            "memory_id": salesman_id + "_" + date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                            "content": memory["personal_memory_not_related_to_position"][i]["memory"],
+                            "embeding": embeding_new_memory_np[i].tolist()  # 使用当前索引对应的嵌入向量
+                        }
+                        
+                        # 将新记忆添加到记忆列表
+                        personal_memories.append(new_memory)
+                        
+                        # 重新计算所有记忆的嵌入向量
+                        embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
+                        
+                        # 更新嵌入向量到记忆对象
+                        for idx, memory_item in enumerate(personal_memories):
+                            memory_item["embeding"] = embeding_old_memory_np[idx].tolist()
+                        
+                        logger.info(f'成功新增记忆，记忆ID: {new_memory["memory_id"]}')
+
+                except:
+                    logger.warning(f'进行记忆替换时出错，错误的格式为：\n{response}') 
+                
+            with open(personal_memory_path, 'w', encoding='utf-8') as f:
+                json.dump(personal_memories, f, ensure_ascii=False, indent=2)
+
+    else:
+        logger.info('无个人偏好记忆被提取出')
 
 
 
+async def extract_personal_memory_related_to_position(memory,salesman_id,session_id):
+    if len(memory["personal_memory_related_to_position"]) > 0:
+        #先整理成约定的格式
+        date_time_now = datetime.now()
+        new_personal_memories = [{"salesman_id":salesman_id,
+                                "shop_id":None,
+                                "session_id":session_id,
+                                "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                "latitude":memory["personal_memory_related_to_position"][i]["latitude"],
+                                "longitude":memory["personal_memory_related_to_position"][i]["longitude"],
+                                "environment_information":memory["personal_memory_related_to_position"][i]["environment_information"],
+                                "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                                "content":memory["personal_memory_related_to_position"][i]["memory"],
+                                "source_chat_id":memory["personal_memory_related_to_position"][i]["source_id"]} for i in range(len(memory["personal_memory_related_to_position"]))]
+
+        personal_memory_path = CONFIG['personal_memory_path'] + 'personal_memory_related_to_position_' + salesman_id + '.json'
+        if os.path.exists(personal_memory_path):
+            with open(personal_memory_path, 'r', encoding='utf-8') as f:
+                personal_memories = json.load(f)
+        else:
+            personal_memories  = []
+        
+        personal_memories += new_personal_memories
+        with open(personal_memory_path, 'w', encoding='utf-8') as f:
+            json.dump(personal_memories, f, ensure_ascii=False, indent=2)
+
+    else:
+        logger.info('无和地理位置相关的个人记忆被提取出')
+
+
+async def extract_positional_memory(memory,salesman_id,session_id):
+    if len(memory["positional_memory"]) > 0:
+        #先整理成约定的格式
+        date_time_now = datetime.now()
+        new_position_memories = [{"salesman_id":salesman_id,
+                                "shop_id":None,
+                                "session_id":session_id,
+                                "update_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                "record_time":date_time_now.strftime("%Y-%m-%d %H:%M:%S"),
+                                "latitude":memory["positional_memory"][i]["latitude"],
+                                "longitude":memory["positional_memory"][i]["longitude"],
+                                "environment_information":memory["positional_memory"][i]["environment_information"],
+                                "memory_id":salesman_id + "_"+date_time_now.strftime("%Y%m%d%H%M%S%f") + "_" + str(i),
+                                "longitude":memory["positional_memory"][i]["longitude"],
+                                "latitude":memory["positional_memory"][i]["latitude"],
+                                "memory":memory["positional_memory"][i]["memory"],
+                                "source_chat_id":memory["positional_memory"][i]["source_id"]} for i in range(len(memory["positional_memory"]))]
+        position_memory_path = CONFIG['positional_memory_path'] + 'positional_memory.json'
+        if os.path.exists(position_memory_path):
+            with open(position_memory_path, 'r', encoding='utf-8') as f:
+                position_memories = json.load(f)
+        else:
+            position_memories  = []
+        
+        position_memories += new_position_memories
+        with open(position_memory_path, 'w', encoding='utf-8') as f:
+            json.dump(position_memories, f, ensure_ascii=False, indent=2)
+    else:
+        logger.info('无地理位置记忆被提取出')
 
 
 
-
-
-
-
-
+# import asyncio
+# asyncio.run(long_memory_extract("191000225","1"))
 
