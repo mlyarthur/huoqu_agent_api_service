@@ -17,7 +17,7 @@ async def find_products_in_second_category_scripts(
     从数据库中检索属于特定二级分类的商品信息，按供货商分组返回。
     
     Args:
-        category_ids: 二级分类名称列表，系统会自动处理最多10个二级分类
+        categories: 二级分类名称列表，系统会自动处理最多10个二级分类
         
     Returns:
         格式化字符串，包含按供货商分组的商品信息和统计摘要

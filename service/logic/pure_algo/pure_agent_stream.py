@@ -25,6 +25,7 @@ from service.logic.pure_algo.prompts import SystemPrompts
 import httpx
 from datetime import datetime
 import portalocker
+from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 CONFIG = load_config()
 
 
@@ -33,7 +34,7 @@ class OpenAIAgent_HQ:
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
     """
     
-    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,model: str = "gpt-3.5-turbo",):
+    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,longitude:str,latitude:str,model: str = "gpt-3.5-turbo",):
         """
         初始化Agent
         
@@ -48,6 +49,10 @@ class OpenAIAgent_HQ:
         self.detailed_requirements = ''
         self.optimal_plan = '暂无方案。'
         self.function_map = {}
+        self.para_main = {"salesman_id":salesman_id,
+                          "session_id":session_id,
+                          "longitude":longitude,
+                          "latitude":latitude}
         # self.function_map = {"find_products_in_second_category":find_products_in_second_category,
         #             "search_key_word_in_products":search_key_word_in_products,
         #             "search_event":search_event}
@@ -122,6 +127,8 @@ class OpenAIAgent_HQ:
 
         self.session_id = session_id
         self.salesman_id = salesman_id
+
+        self.role = "货渠"
         
     async def add_mcp_tool(self):
         max_try = 5
@@ -133,10 +140,15 @@ class OpenAIAgent_HQ:
                 try:
                     async with Client(self.server_url) as client:
                         tools = await client.list_tools()
+                        resources_result = await client.list_resources()
+                        tool_roles = await client.read_resource(uri="config://tool_roles")
+                        role_mapping = json.loads(tool_roles[0].text)
                         for tool in tools:
-                            tool_name = tool.name
-                            description_of_this_tool = f'''{tool.description}\n参数描述：\n{tool.inputSchema}'''
-                            self.add_tool(tool_name, None, description_of_this_tool, True)
+                            if self.role in role_mapping[tool.name]['role']:
+                                tool_name = tool.name
+                                description_of_this_tool = f'''{tool.description}\n参数描述：\n{tool.inputSchema}'''
+                                self.add_tool(tool_name, None, description_of_this_tool, True)
+
                     break
                 except httpx.ConnectTimeout as e:  # 专门捕获连接超时
                     print(f"第 {n_try} 次连接超时: {e}")
@@ -239,11 +251,13 @@ class OpenAIAgent_HQ:
         return messages
     async def call_mcp_tool(self,tool_name,para):
         try:
+            
+            para["para_main"] = self.para_main
             async with Client(self.server_url) as client:
                 observation = await client.call_tool(
                     tool_name, 
                     para,
-                    timeout=5
+                    timeout=30
                 )
 
             assert observation.content[0].text is not None
@@ -539,7 +553,6 @@ class OpenAIAgent_HQ:
 
             await self.add_mcp_tool()
             logger.info('成功获取mcp工具')
-
             save_to_json(json_path=context_path,
                         save_dict={"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude},salesman_id=salesman_id,session_id=session_id)
             messages = read_json(context_path,salesman_id,session_id)
@@ -2102,7 +2115,7 @@ def clean_system_messages_simple(messages):
     all_system_id = [i for i in range(len(messages)) if messages[i]['position'] != 'main' and messages[i]['role'] == "system"]
     system_nearest_id = all_system_id[-1] if len(all_system_id) > 0 else None
     system_save_id = [system_main_id , system_nearest_id]
-    
+    last_user_id = [i for i in range(len(messages)) if messages[i]["role"] == "user"][-1]
     # 第二遍：按原始顺序构建结果
     result = []
     
@@ -2117,8 +2130,17 @@ def clean_system_messages_simple(messages):
             if index in system_save_id:
                 result.append(msg)
         else:
+            if index >= last_user_id:
+                result.append(msg)
+            else:
+                if "position" in msg.keys():
+                    if msg["position"] in ["query","response"]:
+                        result.append(msg)
+            #result.append(msg)
             # 非system消息都保留
-            result.append(msg)
+            # if "position" in msg.keys():
+            #     if msg["position"] in ["query","response"] and msg["chat_id"] != last_chat_id:
+            #         result.append(msg)
     
     return result
 
@@ -2290,20 +2312,9 @@ def read_json(json_path, salesman_id, session_id):
     """带锁的JSON读取函数"""
     json_file_path = json_path + f"/context_data_hq_{salesman_id}_{session_id}.json"
     
-    if os.path.exists(json_file_path):
-        with open(json_file_path, 'r', encoding='utf-8') as f:
-            # 获取共享锁（允许多个进程同时读取）[6](@ref)
-            portalocker.lock(f, portalocker.LOCK_SH)
-            try:
-                context = json.load(f)
-                
-                context = clean_system_messages_simple(context)
-                return context
-            finally:
-                portalocker.unlock(f)
-    else:
-        return []
-
+    context = safe_read_json(json_file_path)
+    context = clean_system_messages_simple(context)
+    return context
 
 def get_error_info(e: Exception) -> dict:
     """获取详细的错误信息"""

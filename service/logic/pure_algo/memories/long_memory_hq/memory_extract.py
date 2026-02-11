@@ -11,6 +11,7 @@ import copy
 import portalocker
 from service.logic.pure_algo.memories.long_memory_hq.embeding_model import TextEmbedder
 import numpy as np
+from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 CONFIG = load_config()
 
 embedder = TextEmbedder(model_path=CONFIG["embeding_model_path"])
@@ -312,7 +313,6 @@ async def long_memory_extract(salesman_id,session_id):
                 context = json.load(f)
             finally:
                 portalocker.unlock(f)  # 读取完成后立即释放锁[1](@ref
-    
         messages = [item for item in context if item['position'] in ['query','response']]
 
         # 无意义内容掩盖

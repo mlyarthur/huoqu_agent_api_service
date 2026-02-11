@@ -1,5 +1,6 @@
 context_path: "service/logic/contexts"
-database_path: "service/logic/config/synthetic_product_data.csv"
+store_keeper_context_path: "/home/wangyuhang/project/b2b_bw_agent_2026.1.19.13.00/service/logic/contexts/store_keeper"
+database_path: "service/logic/config/synthetic_product_data_easy.csv"
 url_server: "http://localhost:8004/sse"
 memory_url: "http://localhost:8008"
 base_url: "https://api.kuai.host/v1/" 
@@ -16,6 +17,10 @@ model: 'gpt-4.1'
 # kuai的api
 # api_key: sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW
 # base_url: "https://api.kuai.host/v1/" 
+
+# 阿里云百炼
+# api_key: sk-45083c4f1d06473292d259996036fa06
+# base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
 
 k_nearest_of_short_memory: 3
 k_wait_for_summary_of_short_memory: 2

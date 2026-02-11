@@ -242,7 +242,7 @@ async def huoya_generate_products_agent(salesman_id, keyword):
         json.dump(context, f, ensure_ascii=False, indent=2)
 
 
-async def huoqu_generate_products_agent(salesman_id, session_id,keyword,longitude,latitude):
+async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyword = "你好",longitude="111.111",latitude="22.222"):
     #user_prompt = '''我需要牛奶，预算200元'''
     #user_prompt = '''我需要牛奶，预算200元'''
     context_path = CONFIG["context_path"]
@@ -273,7 +273,9 @@ async def huoqu_generate_products_agent(salesman_id, session_id,keyword,longitud
         api_key=CONFIG['api_key'],
         model=CONFIG['model'],
         salesman_id = salesman_id,
-        session_id = session_id
+        session_id = session_id,
+        longitude=longitude,
+        latitude=latitude
     )
 
     # agent_hq = OpenAIAgent_HQ(
@@ -358,7 +360,7 @@ async def main():
 
     
     
-    # """主函数，自动遍历所有 yield"""
+    # # """主函数，自动遍历所有 yield"""
     # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     # # ✅ 使用 async for 自动遍历所有 yield
@@ -369,7 +371,7 @@ async def main():
     # async for result in huoqu_generate_products_agent(
     #     salesman_id="191000225",
     #     session_id = "1",
-    #     keyword="我查询近期附近有什么活动，并结合该事件推荐一些平台上可能卖的比较好的商品",
+    #     keyword="预算1000，需要方便面全品牌（统一，康师傅，今麦郎）多口味方案",
     #     longitude='120.036295',
     #     latitude='30.334034'
     # #我订单中的商品来自哪个供货商，我需要进行核查"

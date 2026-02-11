@@ -1,4 +1,4 @@
-from fastmcp import FastMCP
+from fastmcp import FastMCP, Context
 from typing import Annotated, List,TypedDict
 from pydantic import Field
 import pandas as pd
@@ -7,83 +7,116 @@ from service.logic.config.load_config import load_config
 from find_products_in_second_category.scripts import find_products_in_second_category_scripts
 from search_key_word_in_products.scripts import search_key_word_in_products_scripts
 from optimal_order_plan.scripts import optimal_order_plan_scripts
+from call_store_keeper.script import call_store_keeper_scripts
 import time
-
+import json
+import os
+import portalocker
 # 创建 MCP 服务器实例
 mcp = FastMCP("ProductCatalog")
 
-@mcp.tool(
-    description='''【功能】从数据库中检索属于特定二级分类的商品信息，按供货商分组返回。
 
-【调用时机】当用户询问特定类别下的商品信息、供货商情况或商品详情时使用。
-
-【参数说明】
-- categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多3个类别名称
-
-【调用格式示例】
-工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
-用户: 请查询食品类别的商品
-回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"categories": ["低温鲜奶","袋装方便面"]}<|tool_call_end|>
-
-用户: 帮我找一下分类为卫生纸的商品
-回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"categories": ['抽纸']}<|tool_call_end|>
-
-注意，实际的工具调用格式需参考正式的指令，这里只是提供一个方便理解的例子。
-'''
-)
-async def find_products_in_second_category(
-    categories: Annotated[
-        List[str], 
-        Field(description="二级分类列表，最多支持3个二级分类同时搜索")
-    ]
-) -> str:
-    try:
-        output = await find_products_in_second_category_scripts(categories)
-        return output
-    except Exception as e:
-        return f"查询出错: {str(e)}"
-
-@mcp.tool(
-    description='''【功能】
-从商品库中指定分类下的所有商品中精准匹配包含特定关键词的商品信息。该函数会扫描所有商品的名称、品牌和规格，返回与关键词匹配的商品列表，帮助您快速定位目标商品。
-【调用时机】
-当用户询问包含特定关键词（如商品名称、品牌、规格中的字词）的商品信息时使用。特别适用于用户有明确搜索目标但不确定具体分类的场景。
-【参数说明】
-keyword: 字符串。需要搜索的关键词，例如“肥皂”或“康师傅”。
-categories: 字符串列表。限定搜索范围的二级分类列表。若希望在全部分类中搜索，请传入空列表 []。
-【调用格式示例】
-工具调用格式为 <|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
-用户: 我需要你为我寻找肥皂相关产品
-回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "肥皂", "categories": ['个人清洁香皂']}<|tool_call_end|>
-用户: 我需要你为我寻找所有康师傅的产品
-回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "康师傅", "categories": []}<|tool_call_end|>'''
-)
-async def search_key_word_in_products(
-    keyword: Annotated[
-        str, 
-        Field(description="需要检索的关键词")
-    ],
-    categories: Annotated[
-        List[str], 
-        Field(description="二级分类ID列表（搜索范围）")
-    ]
-) -> str:
-    try:
-        assert type(keyword) == str
-    except:
-        return "工具调用失败，发现keyword参数不为字符串，请仔细检查格式"
+#提供远程读取工具权限的支持
+@mcp.resource("config://tool_roles")
+def get_tool_roles():
+    """提供工具角色映射的资源配置（带共享锁）"""
+    file_path = os.path.join(os.path.dirname(__file__), 'tool_roles.json')
     
     try:
-        assert isinstance(categories, list) and all(isinstance(item, str) for item in categories)
-    except:
-        return "工具调用失败，发现categories参数不为字符串的列表，请仔细检查格式"
+        with open(file_path, 'r', encoding='utf-8') as f:
+            # 获取共享锁（LOCK_SH），允许多个进程同时读取[1,2](@ref)
+            portalocker.lock(f, portalocker.LOCK_SH)
+            
+            try:
+                # 安全读取JSON内容
+                context = json.load(f)
+                return context
+            finally:
+                # 确保锁被释放[1](@ref)
+                portalocker.unlock(f)
+                
+    except FileNotFoundError:
+        return {"error": "Tool roles configuration file not found."}
+    except portalocker.LockException:
+        return {"error": "Failed to acquire file lock"}
+    except json.JSONDecodeError:
+        return {"error": "Invalid JSON format in tool roles file"}
 
 
-    try:
-        output = await search_key_word_in_products_scripts(keyword=keyword,categories=categories)
-        return output
-    except Exception as e:
-        return f"查询出错: {str(e)}"
+
+
+# @mcp.tool(
+#     description='''【功能】从数据库中检索属于特定二级分类的商品信息，按供货商分组返回。
+
+# 【调用时机】当用户询问特定类别下的商品信息、供货商情况或商品详情时使用。
+
+# 【参数说明】
+# - categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多3个类别名称
+
+# 【调用格式示例】
+# 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
+# 用户: 请查询食品类别的商品
+# 回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"categories": ["低温鲜奶","袋装方便面"]}<|tool_call_end|>
+
+# 用户: 帮我找一下分类为卫生纸的商品
+# 回答: <|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"categories": ['抽纸']}<|tool_call_end|>
+
+# 注意，实际的工具调用格式需参考正式的指令，这里只是提供一个方便理解的例子。
+# '''
+# )
+# async def find_products_in_second_category(
+#     categories: Annotated[
+#         List[str], 
+#         Field(description="二级分类列表，最多支持3个二级分类同时搜索")
+#     ]
+# ) -> str:
+#     try:
+#         output = await find_products_in_second_category_scripts(categories)
+#         return output
+#     except Exception as e:
+#         return f"查询出错: {str(e)}"
+
+# @mcp.tool(
+#     description='''【功能】
+# 从商品库中指定分类下的所有商品中精准匹配包含特定关键词的商品信息。该函数会扫描所有商品的名称、品牌和规格，返回与关键词匹配的商品列表，帮助您快速定位目标商品。
+# 【调用时机】
+# 当用户询问包含特定关键词（如商品名称、品牌、规格中的字词）的商品信息时使用。特别适用于用户有明确搜索目标但不确定具体分类的场景。
+# 【参数说明】
+# keyword: 字符串。需要搜索的关键词，例如“肥皂”或“康师傅”。
+# categories: 字符串列表。限定搜索范围的二级分类列表。若希望在全部分类中搜索，请传入空列表 []。
+# 【调用格式示例】
+# 工具调用格式为 <|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
+# 用户: 我需要你为我寻找肥皂相关产品
+# 回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "肥皂", "categories": ['个人清洁香皂']}<|tool_call_end|>
+# 用户: 我需要你为我寻找所有康师傅的产品
+# 回答: <|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword": "康师傅", "categories": []}<|tool_call_end|>'''
+# )
+# async def search_key_word_in_products(
+#     keyword: Annotated[
+#         str, 
+#         Field(description="需要检索的关键词")
+#     ],
+#     categories: Annotated[
+#         List[str], 
+#         Field(description="二级分类ID列表（搜索范围）")
+#     ]
+# ) -> str:
+#     try:
+#         assert type(keyword) == str
+#     except:
+#         return "工具调用失败，发现keyword参数不为字符串，请仔细检查格式"
+    
+#     try:
+#         assert isinstance(categories, list) and all(isinstance(item, str) for item in categories)
+#     except:
+#         return "工具调用失败，发现categories参数不为字符串的列表，请仔细检查格式"
+
+
+#     try:
+#         output = await search_key_word_in_products_scripts(keyword=keyword,categories=categories)
+#         return output
+#     except Exception as e:
+#         return f"查询出错: {str(e)}"
 
 
 
@@ -110,14 +143,15 @@ plan_dict：一个等待定制方案的候选商品信息的字典，在键conte
 用户：我要一个牛奶搭配方便面的方案，总预算1000
 回答: <|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[牛奶+方便面的商品参数],"product_collection_constraint":[]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[牛奶+方便面的商品参数],"product_collection_constraint":[]},...（其它方案，如果有的话）]}<|tool_call_end|>
 场景三，如果用户没有做细致的额外需求，则"product_collection_constraint"为空即可
-'''
-
+''',
+exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )
 async def optimal_order_plan(
     content: Annotated[
         list, 
         Field(description="订单方案的json文件")
-    ]
+    ],
+    para_main: dict = None # 重要：被排除的参数必须提供默认值
 ) -> str:
     plan_dict = {"content":content}
     try:
@@ -135,13 +169,15 @@ async def optimal_order_plan(
 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
 用户: 周边最近会发生什么
 回答: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"request": "周边事件"}<|tool_call_end|>
-'''
+''',
+exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )
 async def search_event(
     request: Annotated[
         str, 
         Field(description="搜索周边事件的请求")
-    ]
+    ],
+    para_main: dict = None # 重要：被排除的参数必须提供默认值
 ) -> str:
     try:
         output = "根据您的请求，检索到近期附近将举办春节专场音乐会"
@@ -150,7 +186,35 @@ async def search_event(
         return f"查询出错: {str(e)}"
 
 
+@mcp.tool(
+    description='''【功能】向特定类别商品的商品管理员发出商品查询请求，该工具会将你的请求发送给特定分类的商品库管理员，并将管理员反馈的信息发送回你。
+【调用时机】当需要从数据库中查询商品信息的时候
+【参数说明】
+- requirements: 需求列表，每个分类有一个专有的管理员，该列表中每一个元素都为一个形如{"category":商品类别名称,"content":查询需求}的字典，该工具可以一次性最多向5个仓库管理员发送信息，尽可能一次调用工具就把所有想询问的信息都发送出去。并且，你所发送的需求需要尽可能清晰！
+【调用格式示例】
+工具调用格式为<|tool_call_begin|>functions.call_store_keeper:num<|tool_call_argument_begin|>需求列表<|tool_call_end|>，调用示例如下：
+场景: 需要查看纯牛奶的主要品牌有哪些，并需要各品牌商品的价格区间
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category":"纯牛奶","content":"为我查询平台上有哪些品牌的牛奶商品，并告诉我各个品牌的价格区间"}]}<|tool_call_end|>
+场景: 需要查看酸奶分类中的商品
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category":"酸奶","content":"为我返回一份包含10件酸奶商品的商品清单"}]}<|tool_call_end|>
+场景: 同时需要多种商品信息，需要调查草本凉茶的主要品牌、调查牛奶的品牌以及各品牌的价格区间，同时需要十种“统一”品牌的方便面产品
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category":"草本植物凉茶","content":"为我查询凉茶的主要品牌"},{"category":"纯牛奶","content":"为我查询牛奶的各个品牌的价格区间"},{"category":"方便速食","content":"为我返回十个不同类型的“统一”牌的方便面产品"}]}<|tool_call_end|>
+''',
+exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
+)
+async def call_store_keeper(
+    requirements: Annotated[
+        List[dict], 
+        Field(description="调用仓库管理员的需求的列表，最多支持同时对五个商品类别的仓库管理员发出需求")
+    ],
+    para_main: dict = None # 重要：被排除的参数必须提供默认值
+) -> str:
 
+    try:
+        output = await call_store_keeper_scripts(requirements,para_main)
+        return output
+    except Exception as e:
+        return f"查询出错: {str(e)}"
 
 
 

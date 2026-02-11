@@ -6,7 +6,7 @@ from openai import AsyncOpenAI
 from service.logic.pure_algo.prompts import SystemPrompts
 from utils.logger import logger
 import portalocker
-
+from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 CONFIG = load_config()
 
 async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
@@ -96,7 +96,7 @@ async def incremental_summary(salesman_id, session_id):
                     context = json.load(f)
                 finally:
                     portalocker.unlock(f)  # 读取完成后立即释放锁
-            
+            context = safe_read_json(context_path)
             main_system_prompt = [item for item in context if item["role"] == "system" and item["position"] == "main"][0]
             k_nearest_of_short_memory = CONFIG['k_nearest_of_short_memory']
             k_wait_for_summary_of_short_memory = CONFIG['k_wait_for_summary_of_short_memory']
