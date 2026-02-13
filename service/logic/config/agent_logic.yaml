@@ -4,11 +4,9 @@ database_path: "service/logic/config/synthetic_product_data_easy.csv"
 url_server: "http://localhost:8004/sse"
 memory_url: "http://localhost:8008"
 base_url: "https://api.kuai.host/v1/" 
-#"https://api.kuai.host/v1/"
 api_key: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW" 
-#"sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
 model: 'gpt-4.1'
-#'gpt-4.1'
+
 
 # kimi-k2的官方api
 # api_key: sk-dwCAgIZXKgPvWzymUkuORONJsaDmidbiHeEJ0TSf0xyhDwkJ
@@ -21,6 +19,10 @@ model: 'gpt-4.1'
 # 阿里云百炼
 # api_key: sk-45083c4f1d06473292d259996036fa06
 # base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+
+# 豆包
+# api_key: 276cf546-ca90-4314-83fb-850a2279e325
+# base_url: https://ark.cn-beijing.volces.com/api/v3
 
 k_nearest_of_short_memory: 3
 k_wait_for_summary_of_short_memory: 2

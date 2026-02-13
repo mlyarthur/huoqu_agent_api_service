@@ -217,7 +217,7 @@ class OpenAIAgent_HQ:
                 messages=messages,
                 max_tokens=10000
             ),
-            timeout=30.0  # 超时时间，单位是秒（浮点数）
+            timeout=120.0  # 超时时间，单位是秒（浮点数）
         )
 
             prompt_tokens = response.usage.prompt_tokens
@@ -226,6 +226,7 @@ class OpenAIAgent_HQ:
             self.completion_tokens += completion_tokens
 
             return response.choices[0].message.content
+        
         except Exception as e:
             return f"API调用错误: {str(e)}"
     
@@ -257,7 +258,7 @@ class OpenAIAgent_HQ:
                 observation = await client.call_tool(
                     tool_name, 
                     para,
-                    timeout=30
+                    timeout=120
                 )
 
             assert observation.content[0].text is not None
@@ -269,7 +270,7 @@ class OpenAIAgent_HQ:
         # 然后使用 Exception 作为最后的保障，捕获其他未预料到的错误
         except Exception as e: 
             print(f"工具调用出错: {e}")
-            observation = '工具调用出错，请重试'
+            observation = '工具调用出错，请重试，请注意输入的参数需要为字典的形式，并按照系统提示词中的要求填写'
         return observation
         
     async def chat(self,response, context_path:str,salesman_id:str,session_id:str) -> str:
@@ -302,14 +303,14 @@ class OpenAIAgent_HQ:
                                     }
 
             #首先判断是否存在结束标志
-            if "complete_task_with_order" in response:
+            if "functions.complete_task_with_order" in response:
                 try:
-                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                    match = re.search(pattern, response.strip(), re.DOTALL)
-                    assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
-
-                    para = json.loads(match.group(1))
-
+                    # pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                    # match = re.search(pattern, response.strip(), re.DOTALL)
+                    match = self.extract_tool_parameters(response)
+                    para = match["parameters"]
+                    
+                    #assert comprehensive_json_validation(str(para))[0]#首先确保json格式的字符串是正确的
                     json_data = await complete_task_with_order(para,context_path)
                     if json_data["data"]["reasoning"]["stage"] != "3":
                         save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_with_order","tool_use_success":False},salesman_id,session_id)
@@ -349,11 +350,10 @@ class OpenAIAgent_HQ:
                                 }
 
             
-            if "complete_task_and_directly_tell" in response:
+            if "functions.complete_task_and_directly_tell" in response:
                 try:
-                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                    match = re.search(pattern, response.strip(), re.DOTALL)
-                    para = eval(match.group(1))
+                    match = self.extract_tool_parameters(response)
+                    para = match["parameters"]
                     
                     json_data = await complete_task_and_directly_tell(para)
                     logger.info(para)
@@ -399,20 +399,21 @@ class OpenAIAgent_HQ:
             tool_used = False
             tools_no_end = [item for item in self.tools if item["name"] not in ["complete_task_with_order","complete_task_and_directly_tell"]]
             for tool in tools_no_end:
-                if tool["name"] in response:
+                if f'functions.{tool["name"]}' in response:
                     try:
                         if not tool['mcp_indicator']:#非mcp工具
                             #提取参数
                             logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
-                            pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                            match = re.search(pattern, response, re.DOTALL)
+                            # pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                            # match = re.search(pattern, response, re.DOTALL)
+                            match = self.extract_tool_parameters(response)
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
                                             save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
                                 messages = read_json(context_path,salesman_id,session_id)
                             else:
-                                para = json.loads(match.group(1))
+                                para = match["parameters"]
                                 observation = await self.function_map[tool["name"]](para)
                                 self.optimal_plan = observation
                                 observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation}"
@@ -427,7 +428,7 @@ class OpenAIAgent_HQ:
                             #提取参数
                             logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
                             pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                            match = re.search(pattern, response, re.DOTALL)
+                            match = self.extract_tool_parameters(response)
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
@@ -435,7 +436,7 @@ class OpenAIAgent_HQ:
                                 messages = read_json(context_path,salesman_id,session_id)
                             else:
                                 #import pdb;pdb.set_trace()
-                                para = json.loads(match.group(1))
+                                para = match["parameters"]
                                 #import pdb;pdb.set_trace()
                                 observation = await self.call_mcp_tool(tool["name"],para)
                                 if tool['name'] == "optimal_order_plan":
@@ -652,9 +653,9 @@ class OpenAIAgent_HQ:
                                 try:
                                     if "complete_task_with_order" in response:
 
-                                        pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                                        match = re.search(pattern, response.strip(), re.DOTALL)
-                                        assert comprehensive_json_validation(match.group(1))[0]#首先确保json格式的字符串是正确的
+                                        match = self.extract_tool_parameters(response)
+                                        para = match["parameters"]
+                                        #assert comprehensive_json_validation(str(para))[0]#首先确保json格式的字符串是正确的
                                         para = json.loads(match.group(1))
                                         json_data = await complete_task_with_order(para,context_path,True)
                                         if json_data["data"]["reasoning"]["stage"] != "3":
@@ -670,9 +671,8 @@ class OpenAIAgent_HQ:
 
 
                                     if "complete_task_and_directly_tell" in response:
-                                        pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                                        match = re.search(pattern, response.strip(), re.DOTALL)
-                                        para = json.loads(match.group(1))
+                                        match = self.extract_tool_parameters(response)
+                                        para = match["parameters"]
                                         json_data = await complete_task_and_directly_tell(para)
                                         
                                         logger.info(para)
@@ -772,6 +772,66 @@ class OpenAIAgent_HQ:
             summary += f"{i}. [{record['action']}] {record['content'][:100]}...\n"
         
         return summary
+    
+    def extract_tool_parameters(self,text):
+
+        # 提取工具名称
+        pattern = r"functions\.([^:]+)"
+        match = re.search(pattern, text)
+        if match:
+            tool_name = match.group(1)
+        else:
+            return None
+        
+        # 提取参数名称
+        pattern = r"<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>"
+        match = re.findall(pattern, text, re.DOTALL)  # re.DOTALL 让 . 匹配换行符
+        if len(match) > 0:
+            para = json.loads(match[0])
+        else:
+            def extract_json_after_marker(text, marker):
+                """从文本中提取 marker 后的第一个完整 JSON"""
+                if marker not in text:
+                    return None
+                
+                start_idx = text.find(marker) + len(marker)
+                json_start = start_idx
+                
+                # 跳过空白字符
+                while json_start < len(text) and text[json_start].isspace():
+                    json_start += 1
+                
+                if json_start >= len(text) or text[json_start] != '{':
+                    return None
+                
+                # 查找匹配的右大括号
+                brace_count = 0
+                json_end = json_start
+                
+                for i in range(json_start, len(text)):
+                    if text[i] == '{':
+                        brace_count += 1
+                    elif text[i] == '}':
+                        brace_count -= 1
+                    
+                    if brace_count == 0:
+                        json_end = i + 1
+                        break
+                
+                if brace_count != 0:  # 括号不匹配
+                    return None
+                
+                json_str = text[json_start:json_end]
+                
+                try:
+                    data = json.loads(json_str)
+                    return data
+                except json.JSONDecodeError:
+                    return None
+            para = extract_json_after_marker(text, "<|tool_call_argument_begin|>")
+
+        return {'tool_name': tool_name,
+                'parameters': para}
 
 
 
@@ -2134,7 +2194,7 @@ def clean_system_messages_simple(messages):
                 result.append(msg)
             else:
                 if "position" in msg.keys():
-                    if msg["position"] in ["query","response"]:
+                    if msg["position"] in ["query","response","summary"]:
                         result.append(msg)
             #result.append(msg)
             # 非system消息都保留

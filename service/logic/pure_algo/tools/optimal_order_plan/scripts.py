@@ -32,7 +32,7 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
             return False, f"方案 {i+1} 必须是字典类型"
         
         # 检查必需键是否存在
-        required_keys = ["product_plan", "user_budget", "advantage", "product","product_collection_constraint"]
+        required_keys = ["product_plan", "user_budget", "advantage", "product"]
         for key in required_keys:
             if key not in plan:
                 return False, f"方案 {i+1} 缺少必需的键 '{key}'"
@@ -53,21 +53,22 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
         if not isinstance(plan["product"], list):
             return False, f"方案 {i+1} 的 'product' 必须是列表类型"
         
-        if not isinstance(plan["product_collection_constraint"], list):
-            return False, f"方案 {i+1} 的 'product_collection_constraint' 必须是列表类型"
+        if "product_collection_constraint" in plan:
+            if not isinstance(plan["product_collection_constraint"], list):
+                return False, f"方案 {i+1} 的 'product_collection_constraint' 必须是列表类型"
         
-        if len(plan["product_collection_constraint"]) > 0:
-            for cons in plan["product_collection_constraint"]:
-                if not isinstance(cons["constraint_name"], str):
-                    return False, f"方案 {i+1} 的 'constraint_name' 必须是字符串类型"
-                if not isinstance(cons["product_collection"], list):
-                    return False, f"方案 {i+1} 的 'product_collection' 必须是列表类型"
-                if len(cons["product_collection"]) > 0:
-                    if not all ([isinstance(item, int) for item in cons['product_collection']]):
-                        return False, f"方案 {i+1} 的 'product_collection' 必须是整数的列表类型"
-                if not isinstance(cons["collection_spend_budget"], int):
-                    return False, f"方案 {i+1} 的 'collection_spend_budget' 必须是整数类型"
-                
+            if len(plan["product_collection_constraint"]) > 0:
+                for cons in plan["product_collection_constraint"]:
+                    if not isinstance(cons["constraint_name"], str):
+                        return False, f"方案 {i+1} 的 'constraint_name' 必须是字符串类型"
+                    if not isinstance(cons["product_collection"], list):
+                        return False, f"方案 {i+1} 的 'product_collection' 必须是列表类型"
+                    if len(cons["product_collection"]) > 0:
+                        if not all ([isinstance(item, int) for item in cons['product_collection']]):
+                            return False, f"方案 {i+1} 的 'product_collection' 必须是整数的列表类型"
+                    if not isinstance(cons["collection_spend_budget"], int):
+                        return False, f"方案 {i+1} 的 'collection_spend_budget' 必须是整数类型"
+                    
                 
                 
 
@@ -83,7 +84,7 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
             if not isinstance(product, dict):
                 return False, f"方案 {i+1} 的商品 {j+1} 必须是字典类型"
             
-            product_required_keys = ["product_id", "product_name", "product_weight", "product_cost","spend_upper_bound","spend_lower_bound","must_buy"]
+            product_required_keys = ["product_id", "product_name", "product_weight", "product_cost","must_buy"]
             for p_key in product_required_keys:
                 if p_key not in product:
                     return False, f"方案 {i+1} 的商品 {j+1} 缺少必需的键 '{p_key}'"
@@ -109,15 +110,18 @@ def validate_product_schema(data: Dict[str, Any]) -> Tuple[bool, str]:
             if not (0 <= product["product_weight"] <= 1):
                 return False, f"方案 {i+1} 的商品 {j+1} 的 'product_weight' 必须在0-1之间"
             # 检查商品花销的上下限
-            if not isinstance(product["spend_upper_bound"], (int,float)) and product["spend_upper_bound"] is not None:
-                return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_upper_bound' 必须是数字类型或者null"
+            if "spend_upper_bound" in product:
+                if not isinstance(product["spend_upper_bound"], (int,float)) and product["spend_upper_bound"] is not None:
+                    return False, f"方案 {i+1} 的商品 {j+1} 如果需要设置 'spend_upper_bound' 则其必须是数字类型或者null"
+                
+            if "spend_lower_bound" in product:
+                if not isinstance(product["spend_lower_bound"], (int,float)) and product["spend_lower_bound"] is not None:
+                    return False, f"方案 {i+1} 的商品 {j+1} 需要设置'spend_lower_bound' 则其必须是数字类型或者null"
 
-            if not isinstance(product["spend_lower_bound"], (int,float)) and product["spend_lower_bound"] is not None:
-                return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_lower_bound' 必须是数字类型或者null"
-
-            if product["spend_lower_bound"] is not None and product["spend_upper_bound"] is not None:
-                if not (0 <= product["spend_lower_bound"] <= product["spend_upper_bound"]):
-                    return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_lower_bound' 必须小于等于 'spend_upper_bound'"
+            if "spend_lower_bound" in product and "spend_upper_bound" in product:
+                if product["spend_lower_bound"] is not None and product["spend_upper_bound"] is not None:
+                    if not (0 <= product["spend_lower_bound"] <= product["spend_upper_bound"]):
+                        return False, f"方案 {i+1} 的商品 {j+1} 的 'spend_lower_bound' 必须小于等于 'spend_upper_bound'"
 
             # 检查商品单价类型
             if not isinstance(product["product_cost"], (int, float)):
@@ -700,12 +704,11 @@ def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.5, '品�
 async def optimal_order_plan_scripts(plan_dict):
     # plan_dict = {"content":[{"product_plan":"商品方案名称一","user_budget":2000,"advantage":"商品方案名称一的优点","product":[{"product_id":0,"product_name":"84消毒液","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":5000,"spend_lower_bound":2000},{"product_id":4,"product_name":"七匹狼皮带","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":8,"product_name":"三全凌汤圆","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":26,"product_name":"云南白药牙膏","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]},{"product_plan":"商品方案名称二","user_budget":1000,"advantage":"商品方案名称二的优点","product":[{"product_id":0,"product_name":"84消毒液","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":5000,"spend_lower_bound":2000},{"product_id":4,"product_name":"七匹狼皮带","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":8,"product_name":"三全凌汤圆","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200},{"product_id":26,"product_name":"云南白药牙膏","product_weight":0.5,"product_cost":1,"must_buy":True,"spend_upper_bound":500,"spend_lower_bound":200}]}]}
 
-    #plan_dict = {"content":[{"product_plan":"牛奶+方便面均衡方案（2000预算）","user_budget":2000,"advantage":"经典品牌牛奶与多类型方便面均衡搭配，满足基础并兼顾口感选择。","product":[{"product_id":117,"product_name":"伊利纯牛奶(250ml×24盒-全脂)","product_weight":0.18,"product_cost":41,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":555,"product_name":"安慕希酸奶(205g×12瓶-蓝莓)","product_weight":0.12,"product_cost":48,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":false},{"product_id":1122,"product_name":"特仑苏有机奶(250ml×10盒)","product_weight":0.12,"product_cost":65,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":21,"product_name":"三元纯牛奶(250ml×24盒-全脂)","product_weight":0.11,"product_cost":45,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":false},{"product_id":639,"product_name":"康师傅红烧牛肉面(105g×5袋)","product_weight":0.12,"product_cost":10,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":99,"product_name":"今麦郎一袋半(150g×24袋-红烧牛肉味)","product_weight":0.08,"product_cost":35,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":false},{"product_id":777,"product_name":"日清合味道海鲜杯(76g×12杯-香辣牛肉风味)","product_weight":0.07,"product_cost":30,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":90,"product_name":"五谷道场酸笋肥牛面(120g×5袋-非油炸)","product_weight":0.07,"product_cost":14,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true}],"product_collection_constraint":[{"constraint_name":"牛奶类商品合计1000元","product_collection":[117,555,1122,21],"collection_spend_budget":1000},{"constraint_name":"方便面类商品合计1000元","product_collection":[639,99,777,90],"collection_spend_budget":1000}]},{"product_plan":"方便面加强方案（3000预算）","user_budget":3000,"advantage":"侧重丰富方便面组合，适合学生团体或有口味多样需求群体。","product":[{"product_id":639,"product_name":"康师傅红烧牛肉面(105g×5袋)","product_weight":0.20,"product_cost":10,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":99,"product_name":"今麦郎一袋半(150g×24袋-红烧牛肉味)","product_weight":0.14,"product_cost":35,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":777,"product_name":"日清合味道海鲜杯(76g×12杯-香辣牛肉风味)","product_weight":0.08,"product_cost":30,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":201,"product_name":"养养冬阴功面(60g×5袋-酸辣虾味)","product_weight":0.10,"product_cost":15,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":555,"product_name":"安慕希酸奶(205g×12瓶-蓝莓)","product_weight":0.10,"product_cost":48,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":117,"product_name":"伊利纯牛奶(250ml×24盒-全脂)","product_weight":0.10,"product_cost":41,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":1122,"product_name":"特仑苏有机奶(250ml×10盒)","product_weight":0.06,"product_cost":65,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":822,"product_name":"有你一面葱油拌面(135g×4袋-葱油味-非油炸)","product_weight":0.06,"product_cost":15,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":false}],"product_collection_constraint":[{"constraint_name":"牛奶类商品合计1000元","product_collection":[555,117,1122],"collection_spend_budget":1000},{"constraint_name":"方便面类商品合计2000元","product_collection":[639,99,777,201,822],"collection_spend_budget":2000}]},{"product_plan":"方便面主力大单（4000预算）","user_budget":4000,"advantage":"大批量多品牌方便面为主，丰富牛奶搭配，适合多人团体长周期储备。","product":[{"product_id":639,"product_name":"康师傅红烧牛肉面(105g×5袋)","product_weight":0.21,"product_cost":10,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":99,"product_name":"今麦郎一袋半(150g×24袋-红烧牛肉味)","product_weight":0.14,"product_cost":35,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":777,"product_name":"日清合味道海鲜杯(76g×12杯-香辣牛肉风味)","product_weight":0.12,"product_cost":30,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":201,"product_name":"养养冬阴功面(60g×5袋-酸辣虾味)","product_weight":0.09,"product_cost":15,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":822,"product_name":"有你一面葱油拌面(135g×4袋-葱油味-非油炸)","product_weight":0.09,"product_cost":15,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":90,"product_name":"五谷道场酸笋肥牛面(120g×5袋-非油炸)","product_weight":0.08,"product_cost":14,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":555,"product_name":"安慕希酸奶(205g×12瓶-蓝莓)","product_weight":0.11,"product_cost":48,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true},{"product_id":1122,"product_name":"特仑苏有机奶(250ml×10盒)","product_weight":0.05,"product_cost":65,"spend_upper_bound":null,"spend_lower_bound":0,"must_buy":true}],"product_collection_constraint":[{"constraint_name":"牛奶类商品合计1000元","product_collection":[555,1122],"collection_spend_budget":1000},{"constraint_name":"方便面类商品合计3000元","product_collection":[639,99,777,201,822,90],"collection_spend_budget":3000}]}]}
 
     try:
         #首先检查plan_dict是否满足要求
         valid_result,reason = validate_product_schema(plan_dict)
-
+        
         if not valid_result:
             return f'检查发现工具的参数错误，错误原因：{reason}'
         
@@ -768,11 +771,21 @@ async def optimal_order_plan_scripts(plan_dict):
                         product['supplier_mov'] = mov_dict[pid]
                         product['product_moq'] = moq_dict[pid]
                         product['product_storage'] = storage_dict[pid] if storage_dict[pid] is not None else 0
-                        if product['spend_upper_bound'] is None:
+                        if 'spend_upper_bound' in product:
+                            if product['spend_upper_bound'] is None:
+                                product['spend_upper_bound'] = plan['user_budget']
+                        if 'spend_upper_bound' not in product:
                             product['spend_upper_bound'] = plan['user_budget']
-                        if product['spend_lower_bound'] is None:
+                        
+                        if 'spend_lower_bound' in product:
+                            if product['spend_lower_bound'] is None:
+                                product['spend_lower_bound'] = 0
+                        if 'spend_lower_bound' not in product:
                             product['spend_lower_bound'] = 0
-                
+
+                    if "product_collection_constraint" not in plan:
+                        plan["product_collection_constraint"] = []
+
                 #检查每个方案中，商品的上限价格相加是否超过总预算的50%，并统一返回是哪些方案的总预算利用率不足
                 insufficient_budget_plans = []
                 for plan in plan_list:
@@ -780,18 +793,17 @@ async def optimal_order_plan_scripts(plan_dict):
                     if total_upper_bound < 0.5 * plan['user_budget']:
                         insufficient_budget_plans.append(plan['product_plan'])
                 
-
                 if insufficient_budget_plans:
                     return_text = '注意，发现以下方案中，每个必买商品的商品级别的预算上限总和不足以覆盖用户预算的50%，可能导致无法充分利用预算：' + '，'.join(['《' + plan + '》' for plan in insufficient_budget_plans]) + '。建议提升符合用户需求的必买商品的数目，或者引入新的符合用户需求的商品，或者提升这些方案中每个商品的商品级别的预算上限后再次尝试调用本工具进行优化求解！\n\n'
                     return return_text
 
                 
-
                 #开始优化算法
                 optimal_plan_list = []
                 optimal_report = ''
                 successes = []
                 for (plan_id,plan) in enumerate(plan_list):
+                    
                     # plan["product"]
                     # plan["user_budget"]
                     success,optimal_plan=optimize_product_purchase(plan["product"], plan["user_budget"],plan["product_collection_constraint"])
@@ -867,7 +879,7 @@ async def optimal_order_plan_scripts(plan_dict):
 # 回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
 
 
-# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":"学生日常组合方案A","user_budget":3000,"advantage":"主采高性价比清洁用品，搭配多品类主流碳酸饮料，性价比高，满足班级/寝室使用，碳酸饮料采购金额不超过100元。","product":[{"product_id":15,"product_name":"七喜柠檬味","product_weight":0.3,"spend_upper_bound":40,"spend_lower_bound":0,"product_cost":30,"must_buy":true},{"product_id":330,"product_name":"可口可乐","product_weight":0.3,"spend_upper_bound":40,"spend_lower_bound":0,"product_cost":25,"must_buy":false},{"product_id":219,"product_name":"冰峰橙味汽水","product_weight":0.3,"spend_upper_bound":40,"spend_lower_bound":0,"product_cost":16,"must_buy":false},{"product_id":1219,"product_name":"白猫洗洁精","product_weight":0.25,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":15,"must_buy":true},{"product_id":1503,"product_name":"蓝月亮洗衣液","product_weight":0.2,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":26,"must_buy":true},{"product_id":525,"product_name":"威露士消毒液","product_weight":0.18,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":20,"must_buy":true},{"product_id":495,"product_name":"妙洁垃圾袋","product_weight":0.12,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":12,"must_buy":true},{"product_id":1317,"product_name":"绿伞洁厕灵","product_weight":0.1,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":9,"must_buy":false}],"product_collection_constraint":[{"constraint_name":"碳酸饮料类金额不得超过100元","product_collection":[15,330,219],"collection_spend_budget":100}]},{"product_plan":"学生寝室组合方案B","user_budget":3000,"advantage":"按清洁用品功能均衡搭配，部分碳酸饮料组合满足口味多样，整体预算利用率高。","product":[{"product_id":332,"product_name":"可口可乐（零度）","product_weight":0.3,"spend_upper_bound":40,"spend_lower_bound":0,"product_cost":30,"must_buy":true},{"product_id":1416,"product_name":"芬达橙味（葡萄味）","product_weight":0.3,"spend_upper_bound":40,"spend_lower_bound":0,"product_cost":30,"must_buy":false},{"product_id":1218,"product_name":"白猫洗洁精（茶洁配方）","product_weight":0.22,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":10,"must_buy":true},{"product_id":1504,"product_name":"蓝月亮洗衣液（亮白增艳）","product_weight":0.18,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":20,"must_buy":true},{"product_id":496,"product_name":"妙洁垃圾袋","product_weight":0.08,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":13,"must_buy":true},{"product_id":527,"product_name":"威露士消毒液","product_weight":0.15,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":25,"must_buy":true},{"product_id":1319,"product_name":"绿伞洁厕灵（强力去垢）","product_weight":0.1,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":12,"must_buy":false},{"product_id":471,"product_name":"奥妙洗衣凝珠","product_weight":0.12,"spend_upper_bound":null,"spend_lower_bound":0,"product_cost":31,"must_buy":false}],"product_collection_constraint":[{"constraint_name":"碳酸饮料类金额不得超过100元","product_collection":[332,1416],"collection_spend_budget":100}]}]}<|tool_call_end|>
+# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":"学生基础均衡组合","user_budget":1000,"advantage":"商品种类覆盖广，品牌丰富，符合学生日常场景，满足多样化需求。","product":[{"product_id":33,"product_name":"今麦郎一袋半（老坛酸菜牛肉味）","product_weight":0.18,"product_cost":35,"must_buy":true},{"product_id":213,"product_name":"康师傅红烧牛肉面","product_weight":0.17,"product_cost":12,"must_buy":true},{"product_id":110,"product_name":"可口可乐（零度500ml×24瓶）","product_weight":0.15,"product_cost":30,"must_buy":true},{"product_id":149,"product_name":"天府可乐","product_weight":0.12,"product_cost":20,"must_buy":false},{"product_id":7,"product_name":"三元纯牛奶","product_weight":0.12,"product_cost":45,"must_buy":true},{"product_id":255,"product_name":"新希望纯牛奶","product_weight":0.08,"product_cost":30,"must_buy":false},{"product_id":27,"product_name":"五月花抽纸","product_weight":0.09,"product_cost":28,"must_buy":true},{"product_id":320,"product_name":"洁柔Face抽纸","product_weight":0.09,"product_cost":25,"must_buy":false}]},{"product_plan":"学生品牌集成高覆盖方案","user_budget":1000,"advantage":"主流品牌涵盖多，侧重饮品和方便面供给，并兼顾日常用品，多产品搭配适合班级分发。","product":[{"product_id":34,"product_name":"今麦郎一袋半（西红柿鸡蛋味）","product_weight":0.16,"product_cost":35,"must_buy":true},{"product_id":432,"product_name":"统一老坛酸菜面","product_weight":0.12,"product_cost":13,"must_buy":true},{"product_id":111,"product_name":"可口可乐（经典）","product_weight":0.15,"product_cost":30,"must_buy":true},{"product_id":413,"product_name":"百事可乐（经典）","product_weight":0.13,"product_cost":30,"must_buy":false},{"product_id":39,"product_name":"伊利纯牛奶（脱脂）","product_weight":0.12,"product_cost":48,"must_buy":true},{"product_id":58,"product_name":"光明纯牛奶","product_weight":0.10,"product_cost":48,"must_buy":false},{"product_id":237,"product_name":"得宝抽纸","product_weight":0.08,"product_cost":20,"must_buy":true},{"product_id":438,"product_name":"维达抽纸","product_weight":0.12,"product_cost":30,"must_buy":false}]}]}<|tool_call_end|>
 # '''
 
 # import asyncio

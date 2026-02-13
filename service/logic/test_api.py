@@ -54,7 +54,7 @@ def test_openai_sync():
         )
         
         response = client.chat.completions.create(
-            model="gpt-4.1",
+            model=CONFIG["model"],
             messages=[
                 {"role": "user", "content": "你好，请简单介绍一下你自己。"}
             ],

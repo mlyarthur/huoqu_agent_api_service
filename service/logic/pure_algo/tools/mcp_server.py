@@ -121,28 +121,98 @@ def get_tool_roles():
 
 
 @mcp.tool(
-    description='''【功能】
-这是一个对商品的订单方案进行自动化求解优化的函数，当你无法给出或者感觉难以给出实际可以发货的订单的时候，可以直接调用此工具帮助你自动化求解满足发货条件和用户预算的订单方案。
+    description='''【功能概述】
+商品订单优化求解器。当需求复杂、难以手动制定实际可发货的采购方案时，自动计算满足预算和约束的最优购买组合。
 【调用时机】
-当你无法给出或者感觉难以给出实际可以发货的订单的时候，或者你在感觉用户的需求比较复杂的时候可以直接调用此函数尝试进行求解，甚至你可以在最开始的时候直接调用此函数进行求解，将其解得得方案作为一种参考。
-【参数说明】
-plan_dict：一个等待定制方案的候选商品信息的字典，在键content下保存了一个包含各方案信息的json格式文件。其内容形如：{"content":[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_weight":商品重要性权重,"spend_upper_bound":在该商品上的最大花销,"spend_lower_bound":在该商品上的最低花销,"product_cost":此商品的单价,"must_buy":此方案中是否必须包含此商品},...],"product_collection_constraint":[{"constraint_name":约束的名称,"product_collection":[受到约束的商品id集合],"collection_spend_budget":商品集合的预期花销},...（其它约束，如果有的话）]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_weight":商品重要性权重,"product_cost":此商品的单价,"spend_upper_bound":在该商品上的最大花销,"spend_lower_bound":在该商品上的最低花销,"must_buy":此方案中是否必须包含此商品},...],"product_collection_constraint":[{"constraint_name":约束的名称,"product_collection":[受到约束的商品id集合],"collection_spend_budget":商品集合的预期花销},...（其它约束，如果有的话）]},...（其它方案，如果有的话）]}
-其中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品的重要性信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式，"product_weight"为度量该商品重要性的指标，其值需要介于0-1之间，越大越重要，此值越大则在形成方案的时候会优先考虑将更多的预算分配到此商品上，需要注意的是，单个方案中所有商品的重要性权重相加不一定需要等于1。"spend_upper_bound"和"spend_lower_bound"为int型变量，分别代表在该商品上的最大花销和最低花销，指制定方案时花在该商品上的钱必须介于两者之间。对于用户没有明确单品花销上下限的商品，下限直接设置为0，上限设置为null即可。"must_buy"为bool型变量，为true代表此方案中一定要购买该商品，为false则代表此方案中可以选择性的舍弃该商品。
-每个方案还对应一个"product_collection_constraint"键值对，其所对应的值为一个字典的列表（可以为空），只有当用户对商品集合进行一些预算的约束的时候此列表才不为空，每个字典中"constraint_name"为约束的名称（str类型），"product_collection"为受约束的商品id列表（List(int)类型），"collection_spend_budget"为该商品集合的花销预算（int类型）。不要忘记顶层的content哦！
-非常注意！如果用户对单个商品的购买金额有明确要求，你可以使用"spend_upper_bound"和"spend_lower_bound"限制单个商品的采购金额，比如用户需要每个商品采购金额不超过500，总预算为10000，那么每个商品的"spend_lower_bound"就要设置为500，"spend_lower_bound"则可以设置为0，如果用户需要某个商品采购金额不少于2000，那么该商品的"spend_lower_bound"就要设置为2000。如果用户明确说每件商品的购买金额都不能超过500元，则所有商品的"spend_lower_bound"都要设置为500。同时，商品的进货金额的上下限不要设置成一样的！而是要让下限必上限低一些，保证充分的缓冲，同时上限可以稍微设置高一点，除非用户有明确规定。
-同时，你需要注意，"product_weight"并不用越靠前数值越大，靠后的商品仍然可以有较大的数值，只要它足够重要。如果用户需要同时在一个方案内纳入多种分类下的商品，则你需要把每个分类中最重要的商品设置为必买，其余的商品设置为选买。
-"product_collection_constraint"只有在用户对每个方案中的商品子集提出明确要求的时候才会被利用到，其余场景都设置为空集合[]即可。比如，如果用户要求一个牛奶搭配方便面的方案，总预算1000，并且额外要求牛奶类的商品只能花500，方便面只能花500的时候，"product_collection_constraint"才会派上用场，用于给订单方案中的商品子集以额外的约束。
-【调用格式示例】
-场景一
-历史上下文: 难以直接给出实际可以发货的订单或者用户的需求比较复杂
-回答: <|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[每个方案的参数字典]}<|tool_call_end|>
-场景二
-用户: 我要一个牛奶搭配方便面的方案，总预算1000，并且额外要求牛奶类的商品只能花500，方便面只能花500
-回答: <|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[牛奶+方便面的商品参数],"product_collection_constraint":[{"constraint_name":"牛奶类商品预算500元","product_collection":[方案一中牛奶类的商品id集合],"collection_spend_budget":500},{"constraint_name":"方便面类商品消费500元","product_collection":[方便面类的商品id集合],"collection_spend_budget":500}]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[牛奶+方便面的商品参数],"product_collection_constraint":[{"constraint_name":"牛奶类商品预算500元","product_collection":[方案二中牛奶类的商品id集合],"collection_spend_budget":500},{"constraint_name":"方便面类商品消费500元","product_collection":[方便面类的商品id集合],"collection_spend_budget":500}]},...（其它方案，如果有的话）]}<|tool_call_end|>
-场景三，如果用户没有做细致的额外需求，则"product_collection_constraint"为空即可
-用户：我要一个牛奶搭配方便面的方案，总预算1000
-回答: <|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[牛奶+方便面的商品参数],"product_collection_constraint":[]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[牛奶+方便面的商品参数],"product_collection_constraint":[]},...（其它方案，如果有的话）]}<|tool_call_end|>
-场景三，如果用户没有做细致的额外需求，则"product_collection_constraint"为空即可
+用户需求复杂，难以手动计算时
+需要验证方案是否“实际可发货”时
+作为制定方案的参考依据
+【参数结构】
+<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{
+  "content": [
+    {
+      "product_plan": "方案名称（字符串，必填）",
+      "user_budget": 用户总预算（整数，必填）,
+      "advantage": "方案优点描述（字符串，必填）",
+      "product": [
+        {
+          "product_id": 商品ID（整数，必填）,
+          "product_name": "商品名称（字符串，必填）",
+          "product_weight": 重要性权重（0-1小数，必填）,
+          "product_cost": 商品单价（整数，必填）,
+          "must_buy": 是否必须购买（布尔值，必填）,
+          "spend_upper_bound": 该商品最大花销（整数，可选）,
+          "spend_lower_bound": 该商品最低花销（整数，可选）
+        }
+        // ... 更多商品
+      ],
+      "product_collection_constraint": [
+        {
+          "constraint_name": "约束名称（字符串）",
+          "product_collection": [商品ID1（int格式）, 商品ID2（int格式）,...],
+          "collection_spend_budget": 集合总预算（整数）
+        }
+        // ... 更多约束（若无约束则可不打印"product_collection_constraint"键值对）
+      ]
+    }
+    // ... 更多方案
+  ]
+}<|tool_call_end|>
+关键说明
+用户预算：填写用户指定的预算，若无明确数字，可设定合理值
+商品权重：0-1之间，数值越大越重要，方案会优先分配预算
+必买/选买：关键商品设为must_buy:true，次要商品设为false
+单品花销限制：
+用户有明确要求时填写spend_upper_bound/spend_lower_bound
+若无要求，可打印这两个字段
+上下限不要设相同值，保留缓冲空间
+集合约束：
+仅当用户对商品子集有明确预算要求时使用
+如“牛奶类只能花500元”
+无特殊要求时，不打印集合约束的键值对即可视为没有约束
+调用格式
+<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[方案数据]}<|tool_call_end|>
+示例场景
+场景1：用户要求牛奶+方便面，总预算1000元，牛奶类限500元
+工具调用：<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{
+  "content": [
+    {
+      "product_plan": "牛奶方便面组合",
+      "user_budget": 1000,
+      "advantage": "营养均衡，预算分配合理",
+      "product": [
+        {"product_id": 101, "product_name": "纯牛奶", "product_weight": 0.8, "product_cost": 50, "must_buy": true},
+        {"product_id": 102, "product_name": "酸奶", "product_weight": 0.6, "product_cost": 40, "must_buy": false},
+		…（方便面产品）
+      ],
+      "product_collection_constraint": [
+        {
+          "constraint_name": "牛奶类商品预算500元",
+          "product_collection": [101, 102],
+          "collection_spend_budget": 500
+        }
+      ]
+    }
+  ]
+}<|tool_call_end|>
+场景2：用户仅指定总预算2000，购买方便面，无额外约束
+工具调用：<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{
+  "content": [
+    {
+      "product_plan": "方便面多品牌基础方案",
+      "user_budget": 2000,
+      "advantage": "性价比高",
+      "product": [...]
+},
+…（其它方案）
+  ]
+}<|tool_call_end|>
+【使用建议】
+遇到复杂需求时优先调用
+构造参数时确保关键商品标记为must_buy
+集合约束仅在用户明确要求时打印
+单种商品的花销上下限参数只在用户明确指定的时候打印
+
 ''',
 exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )
@@ -190,15 +260,19 @@ async def search_event(
     description='''【功能】向特定类别商品的商品管理员发出商品查询请求，该工具会将你的请求发送给特定分类的商品库管理员，并将管理员反馈的信息发送回你。
 【调用时机】当需要从数据库中查询商品信息的时候
 【参数说明】
-- requirements: 需求列表，每个分类有一个专有的管理员，该列表中每一个元素都为一个形如{"category":商品类别名称,"content":查询需求}的字典，该工具可以一次性最多向5个仓库管理员发送信息，尽可能一次调用工具就把所有想询问的信息都发送出去。并且，你所发送的需求需要尽可能清晰！
+- requirements: 需求列表，每个分类有一个专有的管理员，该列表中每一个元素都为一个形如{"category_level":类别等级（一级分类为"1"，二级分类为"2"）,"category":商品类别名称,"content":查询需求}的字典，该工具可以一次性最多向5个仓库管理员发送信息，尽可能一次调用工具就把所有想询问的信息都发送出去。并且，你所发送的需求需要尽可能清晰！需要明确指明商品面向的人群和你想让仓库管理员返回的商品种类的数目。
 【调用格式示例】
 工具调用格式为<|tool_call_begin|>functions.call_store_keeper:num<|tool_call_argument_begin|>需求列表<|tool_call_end|>，调用示例如下：
 场景: 需要查看纯牛奶的主要品牌有哪些，并需要各品牌商品的价格区间
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category":"纯牛奶","content":"为我查询平台上有哪些品牌的牛奶商品，并告诉我各个品牌的价格区间"}]}<|tool_call_end|>
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"纯牛奶","content":"为我查询平台上有哪些品牌的牛奶商品，并告诉我各个品牌的价格区间"}]}<|tool_call_end|>
 场景: 需要查看酸奶分类中的商品
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category":"酸奶","content":"为我返回一份包含10件酸奶商品的商品清单"}]}<|tool_call_end|>
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"酸奶","content":"为我返回一份包含10件酸奶商品的商品清单"}]}<|tool_call_end|>
 场景: 同时需要多种商品信息，需要调查草本凉茶的主要品牌、调查牛奶的品牌以及各品牌的价格区间，同时需要十种“统一”品牌的方便面产品
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category":"草本植物凉茶","content":"为我查询凉茶的主要品牌"},{"category":"纯牛奶","content":"为我查询牛奶的各个品牌的价格区间"},{"category":"方便速食","content":"为我返回十个不同类型的“统一”牌的方便面产品"}]}<|tool_call_end|>
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"草本植物凉茶","content":"为我查询凉茶的主要品牌"},{"category_level":"1","category":"冷饮冻食","content":"为我查询牛奶的各个品牌的价格区间"},{"category_level":"1","category":"方便速食","content":"为我返回十个不同类型的“统一”牌的方便面产品"}]}<|tool_call_end|>
+场景：用户的预算较高（2000），用户购买方便食品，需要管理员返回更多的商品清单
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"1","category":"方便速食","content":"为我返回30种主流的方便食品的商品清单，包含主流品牌的主流口味，以辅助我构建2000元的订单方案"}]}<|tool_call_end|>
+场景：你也不知道目标商品可能会在哪一个分类中，需要从全体商品中进行查询，此时把"category_level"和"category"参数设置为空字符串即可
+工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"","category":"","content":商品查询请求}]}<|tool_call_end|>
 ''',
 exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )

@@ -1,7 +1,7 @@
 
 TEST_EXAMPLE = [
     {"salesman_id":"191000225","longitude":"120.036295","latitude":"30.334034",
-     "keyword":"我需要牛奶，预算200元，立刻回答我，面向学生，不要追问"},
+     "keyword":"我需要牛奶，预算200元，立刻回答我，面向学生，不要追问，在小学附近"},
     {"salesman_id":"191000225","longitude":"120.036295","latitude":"30.334034",
      "keyword":"面向学生"},
     {"salesman_id":"191000225","longitude":"120.036295","latitude":"30.334034",

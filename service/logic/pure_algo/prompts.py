@@ -3,13 +3,27 @@ from service.logic.config.load_config import load_config
 CONFIG = load_config()
 
 product_data = pd.read_csv(CONFIG["database_path"])
-all_second_category_ids = product_data["二级分类ID"].tolist()
-all_second_category_names = product_data["二级分类"].tolist()
-all_second_category_ids_set = list(set(all_second_category_ids))
-all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
-all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
-all_second_category_result_string = "；".join(all_second_category_names_set) + "；"
-all_second_category_result_string = all_second_category_result_string[:-1]
+# 提取唯一的一级分类列表（按原顺序）
+first_categories = product_data['一级分类'].unique()
+
+# 初始化结果字符串
+all_category_result_string = ""
+
+# 遍历每个一级分类
+for first_cat in first_categories:
+    # 获取该一级分类下的所有数据
+    group_data = product_data[product_data['一级分类'] == first_cat]
+    
+    # 提取该组下唯一的二级分类，并去重
+    second_cats = group_data['二级分类'].unique()
+    
+    # 拼接二级分类名称（用顿号分隔）
+    second_cat_str = "、".join(second_cats)
+    
+    # 构建该一级分类的格式化字符串
+    all_category_result_string += f"一级分类：{first_cat}\n"
+    all_category_result_string += f"一级分类({first_cat})下的二级分类：{second_cat_str}\n\n"
+
 
 SYSTEM_PROMPT_OF_INTENT_RECOGNIZATION = '''你是由物智波公司开发的货渠智能体，应用于货渠app中，你的职责是简要分析商品推销业务员的采购意图，并根据其意图决定应当如何应对，已知有且仅有有三种应对方案，请你选择其中一个组织回答。注意，你需要根据业务员的最新需求选择策略：
 方案id：1
@@ -65,7 +79,7 @@ SYSTEM_PROMPT_OF_INTENT_RECOGNIZATION = '''你是由物智波公司开发的货�
 用户有时候会说一些不完整的内容，比如：牛奶，200.这就是买牛奶，预算200元的意思。此时还至少需要其补充小店周围的主要受众人群。
 '''
 
-SYSTEM_PROMPT_OF_INTENT_RECOGNIZATION += f'\n已知数据库中存在以下类别的商品信息：{all_second_category_result_string}'
+SYSTEM_PROMPT_OF_INTENT_RECOGNIZATION += f'\n已知数据库中存在以下类别的商品信息：\n{all_category_result_string}\n'
 
 
 SYSTEM_PROMPT_HQ = f'''你是一个智能方案的agent，你的职责是根据用户的需求为其检索数据库并给出回复。你的工作背景是为零售店/零售商品供货商的业务员推荐他们所需要的商品或者解决方案，你需要使用我们提供给你的工具从商品数据库中检索出你所需要的信息，并将这些信息最终转化为你的方案或者结论，并调用工具将这些方案或者结论返回给用户。
@@ -149,7 +163,8 @@ SYSTEM_PROMPT_HQ = f'''你是一个智能方案的agent，你的职责是根据�
 你的每一个回答中，都请显式的调用工具，不要只打印思考，不打印工具调用，否则会造成严重的对话浪费。
 
 数据库中商品有以下分类（如果有工具需要输入商品的分类参数，查询的分类的名字需要和以下的分类名称严格一致，因为所有工具都只能识别以下分类）：
-{all_second_category_result_string}
+
+{all_category_result_string}
 '''
 
 SYSTEM_PROMPT_ROUND_OUT = '''你已经消耗完所有的探索步数，请根据已经掌握的信息立刻总结合适的回答。如果无法回答用户的问题，请立即调用complete_task_and_directly_tell工具告知用户。如果有形成的订单方案，请立即调用complete_task_with_order工具告知用户，如果有方案不满足要求，你可以不满足用户的所有需求，返回已经被检验有效的方案就行！如果你可以总结出任何文本结论，也可以使用complete_task_and_directly_tell工具告知用户。

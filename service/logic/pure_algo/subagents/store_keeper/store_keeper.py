@@ -18,6 +18,7 @@ from service.logic.pure_algo.subagents.store_keeper.prompts_store_keeper import 
 import portalocker
 from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 import math
+import copy
 CONFIG = load_config()
 
 
@@ -26,7 +27,7 @@ class OpenAIAgent_STORE_KEEPER:
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
     """
     
-    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,request_id:str,category:str,model: str = "gpt-3.5-turbo"):
+    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,request_id:str,category:str,category_level:str,model: str = "gpt-3.5-turbo"):
         """
         初始化Agent
         
@@ -42,7 +43,7 @@ class OpenAIAgent_STORE_KEEPER:
 
         self.function_map = {"turn_to_home_page":turn_to_home_page,
                              "search_key_word_in_products":search_key_word_in_products}
-        self.para_main = {"category":category}
+        self.para_main = {"category":category,"category_level":category_level}
         
         # 初始化OpenAI客户端[8](@ref)
         self.client = AsyncOpenAI(
@@ -117,10 +118,10 @@ class OpenAIAgent_STORE_KEEPER:
         return self
 
     @classmethod
-    async def create(cls, base_url: str, api_key: str, salesman_id: str, session_id: str,request_id: str, category: str, model: str = "gpt-3.5-turbo"):
+    async def create(cls, base_url: str, api_key: str, salesman_id: str, session_id: str,request_id: str, category: str,category_level: str, model: str = "gpt-3.5-turbo"):
         """异步工厂方法，用于创建并完全初始化一个实例"""
         # 1. 同步创建实例（调用__init__）
-        instance = cls(base_url, api_key, salesman_id, session_id, request_id, category, model)
+        instance = cls(base_url, api_key, salesman_id, session_id, request_id, category,category_level, model)
         # 2. 异步初始化实例
         await instance.initialize()
         # 3. 返回完全准备好的实例
@@ -175,7 +176,7 @@ class OpenAIAgent_STORE_KEEPER:
                 messages=messages,
                 max_tokens=10000
             ),
-            timeout=30.0  # 超时时间，单位是秒（浮点数）
+            timeout=120.0  # 超时时间，单位是秒（浮点数）
         )
 
             prompt_tokens = response.usage.prompt_tokens
@@ -220,21 +221,20 @@ class OpenAIAgent_STORE_KEEPER:
             Agent的响应文本
         """
 
-        ##logger.info(response)
+        logger.info(response)
         messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
         if self.tools and "functions" in response:
             #首先检查是否调用了多个工具
             if response.count("functions") > 1:
-                #logger.info("一次只允许调用单个工具，检测到多工具调用，重新生成响应")
+                logger.info("一次只允许调用单个工具，检测到多工具调用，重新生成响应")
                 save_to_json(context_path,{"role":"assistant","content":"一次只允许调用单个工具，检测到多工具调用，重新生成响应","position":"think","tool_use":None,"tool_use_success":None},self.salesman_id,self.session_id,self.request_id)
                 
             #首先判断是否存在结束标志
-            if "complete_task_and_give_products" in response:
+            if "functions.complete_task_and_give_products" in response:
                 try:
-                    pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                    match = re.search(pattern, response.strip(), re.DOTALL)
-
-                    para = json.loads(match.group(1))
+                    #pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                    match = self.extract_tool_parameters(response)
+                    para = match["parameters"]
 
                     json_data = await complete_task_and_give_products(para,self.para_main)
                     if json_data["end_index"] != "1":
@@ -253,7 +253,7 @@ class OpenAIAgent_STORE_KEEPER:
 
                     observation = f'''工具 complete_task_and_give_products 执行错误: 注意调用工具的格式'''
                     
-                    #logger.info(observation)
+                    logger.info(observation)
                     save_to_json(json_path=context_path,
                                     save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_with_order","tool_use_success":False},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                     messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
@@ -268,24 +268,24 @@ class OpenAIAgent_STORE_KEEPER:
             tool_used = False
             tools_no_end = [item for item in self.tools if item["name"] not in ["complete_task_and_give_products"]]
             for tool in tools_no_end:
-                if tool["name"] in response:
+                if f'functions.{tool["name"]}' in response:
                     try:
                         if not tool['mcp_indicator']:#非mcp工具
                             #提取参数
-                            #logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
-                            pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                            match = re.search(pattern, response, re.DOTALL)
+                            logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
+                            match = self.extract_tool_parameters(response)
+                    
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
                                             save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                                 messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
                             else:
-                                para = json.loads(match.group(1))
+                                para = match["parameters"]
                                 observation = await self.function_map[tool["name"]](para,self.para_main)
 
                                 observation = f"调用工具 {tool['name']} 参数 {para} 观察到结果：\n{observation}"
-                                #logger.info(observation)
+                                logger.info(observation)
                                 
                                 #self._record_action("observation", observation)
                                 save_to_json(json_path=context_path,
@@ -294,23 +294,21 @@ class OpenAIAgent_STORE_KEEPER:
                                 tool_used = True
                         else:#mcp工具
                             #提取参数
-                            #logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
-                            pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                            match = re.search(pattern, response, re.DOTALL)
+                            logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
+                            match = self.extract_tool_parameters(response)
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
                                             save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                                 messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
                             else:
-                                #import pdb;pdb.set_trace()
-                                para = json.loads(match.group(1))
-                                #import pdb;pdb.set_trace()
+                                #para = json.loads(match.group(1))
+                                para = match["parameters"]
                                 observation = await self.call_mcp_tool(tool["name"],para)
                                 if tool['name'] == "optimal_order_plan":
                                     self.optimal_plan = observation
                                 
-                                #logger.info(observation)
+                                logger.info(observation)
                                 
                                 
                                 #self._record_action("observation", observation)
@@ -320,7 +318,7 @@ class OpenAIAgent_STORE_KEEPER:
                                 tool_used = True
                     except Exception as e:
                         observation = f"工具 {tool['name']} 执行错误: 注意调用工具的格式。报错如下：{e}，请修改错误并重新调用！"
-                        #logger.info(observation)
+                        logger.info(observation)
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":tool["name"],"tool_use_success":False},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                         messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
@@ -335,9 +333,9 @@ class OpenAIAgent_STORE_KEEPER:
                         save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                         messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
-                        #logger.info(response)
+                        logger.info(response)
                         if "function" not in response and has_json_structure_basic(response):
-                            #logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
+                            logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
                             save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                             return {"result":"工具校准中","end_index":"0"}
@@ -349,7 +347,7 @@ class OpenAIAgent_STORE_KEEPER:
                     break
             
         else:
-            #logger.info("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
+            logger.info("+++++++++++++++++++进入无工具调用页面+++++++++++++++++++++")
 
             interval_prompt = self.system_prompt_interval_when_tool_not_used
             save_to_json(json_path=context_path,
@@ -363,13 +361,13 @@ class OpenAIAgent_STORE_KEEPER:
             messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
             
             if "function" not in response and has_json_structure_basic(response):
-                #logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
+                logger.info("本轮思考过程未调用函数但是却存在json结构，不予输出")
                 save_to_json(json_path=context_path,
                                      save_dict={"role": "assistant", "content": '本轮思考过程未调用函数但是却存在json结构，注意规范。json结构只在调用函数时使用',"position":"think","tool_use":None,"tool_use_success":None,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
                 return {"result":"本轮思考过程未调用函数但是却存在json结构，不予输出","end_index":"0"}
                 
             else:
-                #logger.info(response)
+                logger.info(response)
                 return {"result":response,"end_index":"0"}
                 
                 
@@ -392,7 +390,7 @@ class OpenAIAgent_STORE_KEEPER:
                         save_dict={"role": "assistant", "content": response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
             messages = read_json(context_path,self.salesman_id,self.session_id,self.request_id)
 
-            #logger.info(response)
+            logger.info(response)
             
             
             #开始工具调用循环
@@ -411,12 +409,11 @@ class OpenAIAgent_STORE_KEEPER:
                     response = await self._call_openai_api(messages)
 
                     #首先判断是否存在结束标志
-                    if "complete_task_and_give_products" in response:
+                    if "functions.complete_task_and_give_products" in response:
                         try:
                             pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-                            match = re.search(pattern, response.strip(), re.DOTALL)
-
-                            para = json.loads(match.group(1))
+                            match = self.extract_tool_parameters(response)
+                            para = match["parameters"]
 
                             json_data = await complete_task_and_give_products(para,self.para_main)
                             if json_data["end_index"] != "1":
@@ -438,12 +435,70 @@ class OpenAIAgent_STORE_KEEPER:
         except Exception as e:
             error_info = get_error_info(e)
             
-            #logger.info(error_info["message"])
+            logger.info(error_info["message"])
             save_to_json(json_path=context_path,
                                         save_dict={"role": "assistant", "content": "网络出现错误，请重新尝试","position":"response","tool_use":None,"tool_use_success":None},salesman_id=self.salesman_id,session_id=self.session_id,request_id=self.request_id)
             return {"end_index":"0","result":"网络出现错误，请重新尝试"}
             
-    
+    def extract_tool_parameters(self,text):
+
+        # 提取工具名称
+        pattern = r"functions\.([^:]+)"
+        match = re.search(pattern, text)
+        if match:
+            tool_name = match.group(1)
+        else:
+            return None
+        
+        # 提取参数名称
+        pattern = r"<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>"
+        match = re.findall(pattern, text, re.DOTALL)  # re.DOTALL 让 . 匹配换行符
+        if len(match) > 0:
+            para = json.loads(match[0])
+        else:
+            def extract_json_after_marker(text, marker):
+                """从文本中提取 marker 后的第一个完整 JSON"""
+                if marker not in text:
+                    return None
+                
+                start_idx = text.find(marker) + len(marker)
+                json_start = start_idx
+                
+                # 跳过空白字符
+                while json_start < len(text) and text[json_start].isspace():
+                    json_start += 1
+                
+                if json_start >= len(text) or text[json_start] != '{':
+                    return None
+                
+                # 查找匹配的右大括号
+                brace_count = 0
+                json_end = json_start
+                
+                for i in range(json_start, len(text)):
+                    if text[i] == '{':
+                        brace_count += 1
+                    elif text[i] == '}':
+                        brace_count -= 1
+                    
+                    if brace_count == 0:
+                        json_end = i + 1
+                        break
+                
+                if brace_count != 0:  # 括号不匹配
+                    return None
+                
+                json_str = text[json_start:json_end]
+                
+                try:
+                    data = json.loads(json_str)
+                    return data
+                except json.JSONDecodeError:
+                    return None
+            para = extract_json_after_marker(text, "<|tool_call_argument_begin|>")
+
+        return {'tool_name': tool_name,
+                'parameters': para}
     
 
 def get_error_info(e: Exception) -> dict:
@@ -602,8 +657,15 @@ async def turn_to_home_page(para,para_main) -> str:
         ############可使用数据库读取替代，即只读类别数据，并按照地区进行筛选、排序#############
         # 读取数据
         product_data = pd.read_csv(CONFIG["database_path"])
+        
         # 过滤数据
-        filtered_data = product_data.loc[product_data['二级分类'] == para_main["category"], :]
+        if para_main["category_level"] == "1":
+            filtered_data = product_data.loc[product_data['一级分类'] == para_main["category"], :]
+        if para_main["category_level"] == "2":
+            filtered_data = product_data.loc[product_data['二级分类'] == para_main["category"], :]
+        if para_main["category_level"] == "":
+            filtered_data = copy.deepcopy(product_data)
+
         #################################################################################
 
         all_pages = math.ceil(len(filtered_data)/num_products_every_page)
@@ -652,8 +714,8 @@ async def turn_to_home_page(para,para_main) -> str:
 
 
 
-# 在特定二级分类中进行关键词检索
-def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.5, '品牌': 0.3, '规格': 0.2}, overall_threshold=10):
+# 在特定分类中进行关键词检索
+def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.4, '品牌': 0.2, '规格': 0.2, '二级分类':0.2}, overall_threshold=10):
     """
     综合多列信息进行搜索，为每行生成综合匹配分数。
     优化版：完全匹配优先，其次按相似度排序。
@@ -753,7 +815,12 @@ async def search_key_word_in_products(para,para_main):
         # 读取数据
         product_data = pd.read_csv(CONFIG["database_path"])
         # 过滤数据
-        filtered_data = product_data.loc[product_data['二级分类'] == para_main["category"], :]
+        if para_main["category"] == "" or para_main["category_level"] == "":
+            filtered_data = copy.deepcopy(product_data)
+        if para_main["category_level"] == "1":
+            filtered_data = product_data.loc[product_data['一级分类'] == para_main["category"], :]
+        if para_main["category_level"] == "2":
+            filtered_data = product_data.loc[product_data['二级分类'] == para_main["category"], :]
         #################################################################################
         
         # 2. 执行关键词搜索
@@ -856,7 +923,12 @@ async def complete_task_and_give_products(para,para_main):
         # 第二步，检查商品名称和商品id的实际对应关系
         product_df = pd.read_csv(CONFIG['database_path'])
         # 过滤数据
-        filtered_data = product_df.loc[product_df['二级分类'] == para_main["category"], :]
+        if para_main["category"] == "" or para_main["category_level"] == "":
+            filtered_data = copy.deepcopy(product_df)
+        if para_main["category_level"] == "1":
+            filtered_data = product_df.loc[product_df['一级分类'] == para_main["category"], :]
+        if para_main["category_level"] == "2":
+            filtered_data = product_df.loc[product_df['二级分类'] == para_main["category"], :]
         real_name = filtered_data['商品名称'].tolist()
         real_id = filtered_data['商品id'].tolist()
         size = filtered_data['规格'].tolist()
@@ -923,7 +995,8 @@ async def main():
     salesman_id="190000001"
     session_id="1"
     request_id = "1"
-    category = "草本植物凉茶"
+    category = "包装饮用水"
+    category_level = "2"
     model = CONFIG["model"]
     agent = await OpenAIAgent_STORE_KEEPER.create(base_url=base_url,
                                     api_key=api_key, 
@@ -931,17 +1004,18 @@ async def main():
                                     session_id=session_id,
                                     request_id=request_id,
                                     category=category,
+                                    category_level=category_level,
                                     model=model)
 
-    result = await agent.multi_chat(user_input="数据库里主要的饮料有哪些品牌",
+    result = await agent.multi_chat(user_input="我需要50种矿泉水产品",
                                           context_path=CONFIG['store_keeper_context_path'],
                                           longitude="111.111",
                                           latitude = "22.22",
                                           max_round=20)
-    #logger.info(result)
+    logger.info(result)
 
-    #logger.info(agent.prompt_tokens)
-
+    logger.info(agent.prompt_tokens)
+    
 
 if __name__ == "__main__":
     asyncio.run(main())
