@@ -170,14 +170,25 @@ class OpenAIAgent_STORE_KEEPER:
             API响应内容
         """
         try:
-            response = await asyncio.wait_for(
-            self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                max_tokens=10000
-            ),
-            timeout=120.0  # 超时时间，单位是秒（浮点数）
-        )
+            if "qwen" in self.model:
+                response = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=8000,
+                    extra_body={"enable_thinking":False}
+                ),
+                timeout=120.0  # 超时时间，单位是秒（浮点数）
+                )
+            else:
+                response = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=8000
+                ),
+                timeout=120.0  # 超时时间，单位是秒（浮点数）
+                )
 
             prompt_tokens = response.usage.prompt_tokens
             completion_tokens = response.usage.completion_tokens
@@ -990,14 +1001,14 @@ async def complete_task_and_give_products(para,para_main):
 
 
 async def main():
-    base_url = CONFIG["base_url"]
-    api_key = CONFIG["api_key"]
+    base_url = CONFIG["base_url_for_subagent"]
+    api_key = CONFIG["api_key_for_subagent"]
     salesman_id="190000001"
     session_id="1"
     request_id = "1"
-    category = "包装饮用水"
+    category = "方便食品"
     category_level = "2"
-    model = CONFIG["model"]
+    model = CONFIG["model_for_store_keeper"]
     agent = await OpenAIAgent_STORE_KEEPER.create(base_url=base_url,
                                     api_key=api_key, 
                                     salesman_id=salesman_id,
@@ -1007,7 +1018,7 @@ async def main():
                                     category_level=category_level,
                                     model=model)
 
-    result = await agent.multi_chat(user_input="我需要50种矿泉水产品",
+    result = await agent.multi_chat(user_input="为我返回一份包含10件面向学生群体的方便面商品清单，要求价格区间合理",
                                           context_path=CONFIG['store_keeper_context_path'],
                                           longitude="111.111",
                                           latitude = "22.22",

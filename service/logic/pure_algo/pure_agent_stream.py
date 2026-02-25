@@ -1,3 +1,5 @@
+import mcp.shared
+import mcp.shared.exceptions
 from utils.logger import logger
 import openai
 from typing import List, Dict, Any, Optional, Tuple
@@ -17,15 +19,20 @@ from openai import AsyncOpenAI
 from utils.logger import logger
 from collections import defaultdict
 import asyncio
-from mcp.client.sse import sse_client
 import math
 import requests
+import mcp
 from fastmcp import Client
+from fastmcp.client.transports import SSETransport
 from service.logic.pure_algo.prompts import SystemPrompts
 import httpx
 from datetime import datetime
 import portalocker
+import uuid
 from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
+import httpcore
+from service.logic.pure_algo.memories.memory_retrieve_requests import send_memory_retrieve_requessts
+import time
 CONFIG = load_config()
 
 
@@ -103,16 +110,18 @@ class OpenAIAgent_HQ:
         # 历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
         # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"业务员想知道附近的重大事件"}<|tool_call_end|><|tool_calls_section_end|>''')
 
-
-        product_data = pd.read_csv(CONFIG["database_path"])
-        all_second_category_ids = product_data["二级分类ID"].tolist()
-        all_second_category_names = product_data["二级分类"].tolist()
-        all_second_category_ids_set = list(set(all_second_category_ids))
-        all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
-        all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
-        all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
-        all_second_category_result_string = all_second_category_result_string[:-1]
-
+        
+        #if CONFIG["simulation_data"]:
+        # product_data = pd.read_csv(CONFIG["database_path"])
+        # all_second_category_ids = product_data["二级分类ID"].tolist()
+        # all_second_category_names = product_data["二级分类"].tolist()
+        # all_second_category_ids_set = list(set(all_second_category_ids))
+        # all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
+        # all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
+        # all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
+        # all_second_category_result_string = all_second_category_result_string[:-1]
+        #if not CONFIG["simulation_data"]:
+        
         self.system_prompt_of_intent_recognization = SystemPrompts.system_prompt_of_intent_recognization
 
         self.system_prompt_hq = SystemPrompts.system_prompt_hq
@@ -211,15 +220,52 @@ class OpenAIAgent_HQ:
             API响应内容
         """
         try:
-            response = await asyncio.wait_for(
-            self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                max_tokens=10000
-            ),
-            timeout=120.0  # 超时时间，单位是秒（浮点数）
-        )
+            if "doubao" in self.model:
+                response = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=30000,
+                    extra_body={"thinking":{"type":"disabled"}} 
+                ),
+                timeout=120.0  # 超时时间，单位是秒（浮点数）
+                )
 
+            elif "qwen" in self.model:
+                
+                # print("到达response")
+                response = await self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=8000,
+                    extra_body={"enable_thinking":False},
+                    timeout=120
+                )
+                # print(response)
+                #import pdb;pdb.set_trace()
+                # import pdb;pdb.set_trace()
+                # response = await asyncio.wait_for(
+                # self.client.chat.completions.create(
+                #     model=self.model,
+                #     messages=messages,
+                #     max_tokens=8000,
+                #     extra_body={"enable_thinking":False}
+                # ),
+                # timeout=3  # 超时时间，单位是秒（浮点数）
+                # )
+                # import pdb;pdb.set_trace()
+                #logger.info(response.id)
+
+            else:
+                response = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=10000
+                ),
+                timeout=120.0  # 超时时间，单位是秒（浮点数）
+                )
+            #time.sleep(0.5)
             prompt_tokens = response.usage.prompt_tokens
             completion_tokens = response.usage.completion_tokens
             self.prompt_tokens += prompt_tokens
@@ -250,29 +296,91 @@ class OpenAIAgent_HQ:
                 messages.append({"role": "assistant", "content": f"观察结果: {record['content']}"})
         
         return messages
-    async def call_mcp_tool(self,tool_name,para):
-        try:
-            
-            para["para_main"] = self.para_main
-            async with Client(self.server_url) as client:
-                observation = await client.call_tool(
-                    tool_name, 
-                    para,
-                    timeout=120
-                )
+    # async def call_mcp_tool(self,tool_name,para):
+    #     try:
+    #         try:
+                
+    #             para["para_main"] = self.para_main
+    #             async with Client(self.server_url) as client:
+    #                 observation = await client.call_tool(
+    #                     tool_name, 
+    #                     para,
+    #                     timeout=120
+    #                 )
 
-            assert observation.content[0].text is not None
-            observation = f"调用工具 {tool_name} 观察到结果：\n{observation.content[0].text}"
-        # 首先尝试捕获你已知的特定异常
-        except (TimeoutError, ConnectionError) as e: 
-            print(f"网络相关错误: {e}")
-            observation = '网络连接问题，请检查网络后重试'
-        # 然后使用 Exception 作为最后的保障，捕获其他未预料到的错误
-        except Exception as e: 
-            print(f"工具调用出错: {e}")
-            observation = '工具调用出错，请重试，请注意输入的参数需要为字典的形式，并按照系统提示词中的要求填写'
+    #             assert observation.content[0].text is not None
+    #             observation = f"调用工具 {tool_name} 观察到结果：\n{observation.content[0].text}"
+    #         # 首先尝试捕获你已知的特定异常
+    #         except (TimeoutError, ConnectionError,httpx.ConnectTimeout,httpx.TimeoutException, httpcore.ConnectTimeout) as e: 
+    #             print(f"网络相关错误: {e}")
+    #             observation = '网络连接问题，请重试'
+    #     # 然后使用 Exception 作为最后的保障，捕获其他未预料到的错误
+    #     except Exception as e: 
+    #         print(f"工具调用出错: {e}")
+    #         observation = '工具调用出错，请重试，请注意输入的参数需要为字典的形式，并按照系统提示词中的要求填写'
+    #     return observation
+    async def call_mcp_tool(self, tool_name, para):
+        if not isinstance(para,dict):
+            observation = '工具调用出错，参数需要以字典的形式组织'
+        else:
+            observation = None
+            max_retries = 3
+            # 预创建配置对象
+            timeout = httpx.Timeout(connect=30.0, read=120.0, write=30.0, pool=10.0)
+            limits = httpx.Limits(max_keepalive_connections=10, max_connections=20)
+            
+            # 关键修正：接受所有参数，但只传递 httpx.AsyncClient 支持的参数
+            def httpx_client_factory(**kwargs):
+                # 提取 httpx.AsyncClient 支持的参数
+                client_kwargs = {
+                    'timeout': timeout,
+                    'limits': limits,
+                }
+                # 只传递 httpx 支持的参数（headers, auth 等）
+                for key in ['headers', 'auth', 'cookies', 'verify', 'cert', 'http1', 'http2', 'proxies']:
+                    if key in kwargs:
+                        client_kwargs[key] = kwargs[key]
+                
+                return httpx.AsyncClient(**client_kwargs)
+            
+            for attempt in range(max_retries):
+                try:
+                    para["para_main"] = self.para_main
+                    
+                    transport = SSETransport(
+                        url=self.server_url,
+                        sse_read_timeout=120.0,
+                        httpx_client_factory=httpx_client_factory
+                    )
+                    
+                    async with Client(transport) as client:
+                        observation = await client.call_tool(tool_name, para, timeout=120)
+
+                    if observation.content and len(observation.content) > 0:
+                        observation = f"调用工具 {tool_name} 观察到结果：\n{observation.content[0].text}"
+                    else:
+                        observation = f"调用工具 {tool_name} 返回空结果"
+                    break
+                    
+                except (httpx.ConnectTimeout, httpx.ReadTimeout, 
+                        httpx.TimeoutException, ConnectionError,
+                        asyncio.TimeoutError) as e:
+                    print(f"网络连接问题 (尝试 {attempt + 1}/{max_retries}): {type(e).__name__} - {e}")
+                    if attempt < max_retries - 1:
+                        await asyncio.sleep(2 ** attempt)
+                    else:
+                        observation = '网络连接问题，请重试'
+                
+                except Exception as e: 
+                    print(f"工具调用出错 (尝试 {attempt + 1}/{max_retries}): {type(e).__name__} - {e}")
+                    import traceback
+                    traceback.print_exc()
+                    if attempt < max_retries - 1:
+                        await asyncio.sleep(1)
+                    else:
+                        observation = '工具调用出错，请重试'
+    
         return observation
-        
     async def chat(self,response, context_path:str,salesman_id:str,session_id:str) -> str:
         """
         主要聊天方法，处理用户输入并返回响应
@@ -307,6 +415,7 @@ class OpenAIAgent_HQ:
                 try:
                     # pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                     # match = re.search(pattern, response.strip(), re.DOTALL)
+                    
                     match = self.extract_tool_parameters(response)
                     para = match["parameters"]
                     
@@ -428,6 +537,7 @@ class OpenAIAgent_HQ:
                             #提取参数
                             logger.info("+++++++++++++++++++进入工具调用的try+++++++++++++++++++++")
                             pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+                            #import pdb;pdb.set_trace()
                             match = self.extract_tool_parameters(response)
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
@@ -438,7 +548,10 @@ class OpenAIAgent_HQ:
                                 #import pdb;pdb.set_trace()
                                 para = match["parameters"]
                                 #import pdb;pdb.set_trace()
-                                observation = await self.call_mcp_tool(tool["name"],para)
+                                try:
+                                    observation = await self.call_mcp_tool(tool["name"],para)
+                                except (httpx.ConnectTimeout, httpcore.ConnectTimeout) as e:
+                                    observation = "工具网络异常，请重试"
                                 if tool['name'] == "optimal_order_plan":
                                     self.optimal_plan = observation
                                 
@@ -554,6 +667,7 @@ class OpenAIAgent_HQ:
 
             await self.add_mcp_tool()
             logger.info('成功获取mcp工具')
+            
             save_to_json(json_path=context_path,
                         save_dict={"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude},salesman_id=salesman_id,session_id=session_id)
             messages = read_json(context_path,salesman_id,session_id)
@@ -590,12 +704,16 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 })
-                
+                # 获取记忆
+                memories = send_memory_retrieve_requessts(salesman_id,session_id,longitude,latitude,json_data["detailed_requirements"])
+                logger.info("记忆提取成功")
                 # 如果有工具可用，添加工具描述到系统提示[1](@ref)
                 if self.tools:
                     tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
                                                 for tool in self.tools])
                     main_system_prompt = SystemPrompts.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}" + self.detailed_requirements
+                if memories:
+                    main_system_prompt += f"\n\n{memories}"
                 save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": main_system_prompt,"position":"main","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 messages = read_json(context_path,salesman_id,session_id)
@@ -1717,6 +1835,7 @@ async def complete_task_and_directly_tell(para: dict):
 
 
 async def complete_task_with_order(para: dict,context_path,wild=False):
+
     assert "content" in para.keys()
     assert "question" in para.keys()
     assert "introduction" in para.keys()
@@ -1724,6 +1843,8 @@ async def complete_task_with_order(para: dict,context_path,wild=False):
         assert isinstance(para["question"], list) and all(isinstance(q, str) for q in para["question"])
 
     #检查是否有方案为空
+    if isinstance(para["content"], str):
+        para["content"] = json.loads(para["content"])
     if sum([len(item["product"])==0 for item in para["content"]]) == len(para['content']):
         return {
                     "code": 200,

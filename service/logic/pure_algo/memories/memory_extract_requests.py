@@ -12,7 +12,8 @@ def send_memory_extract_requessts(salesman_id,session_id):
     try:
         datetime_now = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
         logger.info('发送长期记忆请求')
-        payload = {"salesman_id": salesman_id, "session_id": session_id,"memory_type":"long_memory_for_salesman","time":datetime_now}
+        payload = {"salesman_id": salesman_id, "session_id": session_id,"longitude":"","latitude":"","memory_type":"long_memory_for_salesman",
+        "query":"","time":datetime_now}
         trigger_response = requests.post(f"{CONFIG['memory_url']}/memory/extract", json=payload, timeout=30)
         trigger_response.raise_for_status() # 如果状态码不是200，将抛出异常
         trigger_data = trigger_response.json()
@@ -26,7 +27,7 @@ def send_memory_extract_requessts(salesman_id,session_id):
     try:
         datetime_now = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
         logger.info('发送短期记忆请求')
-        payload = {"salesman_id": salesman_id, "session_id": session_id,"memory_type":"short_memory_for_salesman","time":datetime_now}
+        payload = {"salesman_id": salesman_id, "session_id": session_id,"longitude":"","latitude":"","memory_type":"short_memory_for_salesman","query":"","time":datetime_now}
         trigger_response = requests.post(f"{CONFIG['memory_url']}/memory/extract", json=payload, timeout=30)
         trigger_response.raise_for_status() # 如果状态码不是200，将抛出异常
         trigger_data = trigger_response.json()
@@ -35,3 +36,6 @@ def send_memory_extract_requessts(salesman_id,session_id):
         
     except requests.exceptions.RequestException as e:
         logger.warning(f"❌ 触发任务时发生错误: {e}")
+
+
+        

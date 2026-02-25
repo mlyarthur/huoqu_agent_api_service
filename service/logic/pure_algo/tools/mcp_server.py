@@ -51,7 +51,7 @@ def get_tool_roles():
 # 【调用时机】当用户询问特定类别下的商品信息、供货商情况或商品详情时使用。
 
 # 【参数说明】
-# - categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多3个类别名称
+# - categories: 二级分类列表（列表中每个元素为字符串，必须和真实的类别名称严格一致），最多1个类别名称
 
 # 【调用格式示例】
 # 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
@@ -67,8 +67,9 @@ def get_tool_roles():
 # async def find_products_in_second_category(
 #     categories: Annotated[
 #         List[str], 
-#         Field(description="二级分类列表，最多支持3个二级分类同时搜索")
-#     ]
+#         Field(description="二级分类列表，最多支持1个二级分类同时搜索")
+#     ],
+#     para_main: dict = None # 重要：被排除的参数必须提供默认值
 # ) -> str:
 #     try:
 #         output = await find_products_in_second_category_scripts(categories)
@@ -99,7 +100,8 @@ def get_tool_roles():
 #     categories: Annotated[
 #         List[str], 
 #         Field(description="二级分类ID列表（搜索范围）")
-#     ]
+#     ],
+#     para_main: dict = None # 重要：被排除的参数必须提供默认值
 # ) -> str:
 #     try:
 #         assert type(keyword) == str
@@ -138,7 +140,8 @@ def get_tool_roles():
         {
           "product_id": 商品ID（整数，必填）,
           "product_name": "商品名称（字符串，必填）",
-          "product_weight": 重要性权重（0-1小数，必填）,
+          "product_weight": 商品权重（0-1小数，必填）,
+          "product_priority": 商品购买的优先级 （0-1小数，必填）
           "product_cost": 商品单价（整数，必填）,
           "must_buy": 是否必须购买（布尔值，必填）,
           "spend_upper_bound": 该商品最大花销（整数，可选）,
@@ -161,10 +164,11 @@ def get_tool_roles():
 关键说明
 用户预算：填写用户指定的预算，若无明确数字，可设定合理值
 商品权重：0-1之间，数值越大越重要，方案会优先分配预算
+商品优先权：0-1之间，区别于商品权重，数值越大的商品越优先保留在方案中，在预算不足的时候，将按顺序删去该系数最小的商品，直到预算可以满足为止。注意，如果用户同时需求两种类别的商品，比如100元预算同时需要牛奶和酸奶，则不论是哪一种搭配方案，牛奶和酸奶的商品优先权可以从大到小在两种商品之间交错排列，防止让酸奶的优先权整体大于牛奶或牛奶的优先权整体大于酸奶，导致预算较低的时候首先排除了所有的酸奶或者所有的牛奶，使得最终的方案是偏向一种商品的。
 必买/选买：关键商品设为must_buy:true，次要商品设为false
 单品花销限制：
 用户有明确要求时填写spend_upper_bound/spend_lower_bound
-若无要求，可打印这两个字段
+若无要求，可不打印这两个字段
 上下限不要设相同值，保留缓冲空间
 集合约束：
 仅当用户对商品子集有明确预算要求时使用
@@ -181,9 +185,9 @@ def get_tool_roles():
       "user_budget": 1000,
       "advantage": "营养均衡，预算分配合理",
       "product": [
-        {"product_id": 101, "product_name": "纯牛奶", "product_weight": 0.8, "product_cost": 50, "must_buy": true},
-        {"product_id": 102, "product_name": "酸奶", "product_weight": 0.6, "product_cost": 40, "must_buy": false},
-		…（方便面产品）
+        {"product_id": 101, "product_name": "纯牛奶", "product_weight": 0.8, "product_priority": 1.0,"product_cost": 50, "must_buy": true},
+        {"product_id": 102, "product_name": "酸奶", "product_weight": 0.6,"product_priority": 0.9, "product_cost": 40, "must_buy": false},
+		{"product_id": 103, "product_name": "袋装方便面", "product_weight": 0.8, "product_priority": 1.0,"product_cost": 50, "must_buy": true},…（方便面产品）
       ],
       "product_collection_constraint": [
         {
@@ -212,7 +216,7 @@ def get_tool_roles():
 构造参数时确保关键商品标记为must_buy
 集合约束仅在用户明确要求时打印
 单种商品的花销上下限参数只在用户明确指定的时候打印
-
+不要让重复商品（不同ID但相同或几乎相同名称）出现在同一个方案中
 ''',
 exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )

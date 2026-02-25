@@ -28,7 +28,7 @@ async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
         response = await client.chat.completions.create(
             model=CONFIG['model'],
             messages=messages,
-            max_tokens=10000
+            max_tokens=8000
         )
         return response.choices[0].message.content
     except Exception as e:
