@@ -5,6 +5,7 @@ import pandas as pd
 import random
 from service.logic.config.load_config import load_config
 from fuzzywuzzy import fuzz, process
+from service.logic.pure_algo.utils.get_product_data import get_product_data_use_keyword_comprehensive_with_commission
 CONFIG = load_config()
 
 
@@ -70,7 +71,7 @@ def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.5, '品�
 
 
 
-async def search_key_word_in_products_scripts(keyword: str,categories:List[str]):
+async def search_key_word_in_products_scripts(keyword: str,categories:List[str],para_main):
     '''
     从数据库中检索包含关键词的商品信息，按供货商分组返回
     
@@ -81,6 +82,10 @@ async def search_key_word_in_products_scripts(keyword: str,categories:List[str])
     try:
         # 1. 加载数据
         product_data = pd.read_csv(CONFIG["database_path"])
+        # if CONFIG["simulation_data"]:
+            
+        # else:
+        #     product_data = get_product_data_use_keyword_comprehensive_with_commission(keyword,para_main)
         # 去除库存不满足最小发货件数的商品
         product_data = product_data[product_data['库存'] >= product_data['起送件数']]
         # 过滤范围

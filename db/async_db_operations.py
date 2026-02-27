@@ -13,7 +13,7 @@ from model.models import (
 from utils.logger import logger
 from db.database_async import AsyncSessionLocal, async_engine  # 导入异步会话工厂和引擎
 
-
+from sqlalchemy import text, tuple_
 # 1、获取该售货员最近几天的浏览记录）
 async def get_browse_data_orm(salesman_id: str, day_num: int, db_session: Optional[AsyncSession] = None):
     """
@@ -300,7 +300,7 @@ async def get_all_category_orm() -> List[int]:
                            SELECT id, pid as parent_id,
                                 level,
                                 name as category_name
-                           FROM eb_product_category
+                           FROM wzb_product_category
                            where is_del != 1
                            and is_show = 1 
                            and app_is_show = 1
@@ -510,6 +510,66 @@ async def get_pre_sort_keyword_orm(obj_id, tag):
             logger.error(f"查询新增商品信息失败：{str(e)}")
             return []
 
+#20. 获取品牌表
+async def get_all_brand_orm() -> List[int]:
+    async with AsyncSessionLocal() as db:
+        raw_sql = text("""
+                           SELECT id as id,
+                                name as name
+                           FROM wzb_product_brand
+                           where is_del != 1
+                           and is_show = 1 
+                       """)
+        result = await db.execute(
+            raw_sql
+        )
+        brand_id_list = [dict(row) for row in result.mappings()]
+        return brand_id_list
+
+# 21 传入一个业务员id获取其所归属的供货商id
+async def get_supplier_of_salesman_orm(salesman_id, db_session: Optional[AsyncSession] = None):
+    async with AsyncSessionLocal() as db:
+        try:
+            raw_sql = text("""
+                SELECT 
+                    bind_mer_id as mer_id  -- 或者 supplier_id，根据你的实际字段名
+                FROM wzb_user  -- 或其他员工表
+                WHERE 
+                    id = :salesman_id  -- 如果是单个ID用 = ，多个用 IN
+                    AND register_type = 'salesperson'  -- 单引号
+            """)
+            
+            result = await db.execute(
+                raw_sql,
+                {
+                    "salesman_id": salesman_id
+                }
+            )
+            supplier_data = [dict(row) for row in result.mappings()]
+            return supplier_data
+        except Exception as e:
+            logger.error(f"查询供货商信息失败：{str(e)}")
+            return []
+
+# 22 获取各供应商的三方起运额
+async def get_supplier_third_party_shipping_amount_orm(db_session: Optional[AsyncSession] = None):
+    async with AsyncSessionLocal() as db:
+        try:
+            raw_sql = text("""
+                SELECT 
+                    id as supplier_id,
+                    shipment_amount_three as third_party_shipping_amount
+                FROM wzb_merchant
+                WHERE shipment_amount_three IS NOT NULL  -- 可选：过滤空值
+            """)
+            
+            result = await db.execute(raw_sql)
+            supplier_data = [dict(row) for row in result.mappings()]
+            return supplier_data
+        except Exception as e:
+            logger.error(f"查询供货商三方起运额失败：{str(e)}")
+            return []
+
 
 ##########################################################################################################
 
@@ -524,16 +584,22 @@ async def get_products_data_orm(product_ids, db_session: Optional[AsyncSession] 
                                     name as product_name,
                                      price as product_price,
                                      IFNULL(commission_cap / 100, 0) as top_commission,
-                                    mer_id as supplier_id
-                                FROM eb_product
+                                    mer_id as supplier_id,
+                                    category_id as category_id,
+                                    brand_id as brand_id,
+                                    gui_ge as gui_ge,
+                                    gui_ge_unit as gui_ge_unit,
+                                    stock as stock,
+                                    minimum_order as minimum_order
+                                FROM wzb_product
                                 WHERE 
                                        id in :product_ids_value
                                        and is_show = 1 
                               and is_del != 1;
                                        
                          """)
-
             # 执行SQL：传入当前日期参数
+
             result = await db.execute(
                 raw_sql,
                 {
@@ -541,6 +607,7 @@ async def get_products_data_orm(product_ids, db_session: Optional[AsyncSession] 
                 }
             )
             product_data = [dict(row) for row in result.mappings()]
+
             return product_data
         except Exception as e:
             logger.error(f"查询商品信息失败：{str(e)}")
@@ -621,6 +688,7 @@ async def get_all_poi_data_orm():
         result = await db.scalars(select(PoiInfo))
         parsed_list = [record.to_dict() for record in result]
         return parsed_list
+
 
 
 #################################### 定时维护的数据

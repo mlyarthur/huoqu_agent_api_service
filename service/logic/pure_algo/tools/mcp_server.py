@@ -229,7 +229,7 @@ async def optimal_order_plan(
 ) -> str:
     plan_dict = {"content":content}
     try:
-        return await optimal_order_plan_scripts(plan_dict)
+        return await optimal_order_plan_scripts(plan_dict,para_main)
     except Exception as e:
         return f"查询出错: {str(e)}"
 

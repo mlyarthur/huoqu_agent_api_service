@@ -10,6 +10,7 @@ from utils.logger import logger
 import os
 import json
 import portalocker
+from service.logic.pure_algo.utils.get_categories import get_all_categories_list
 CONFIG = load_config()
 
 async def call_store_keeper_scripts(
@@ -70,10 +71,14 @@ async def call_store_keeper_scripts(
         return '注意，需求列表中的"category_level"参数只能设置为"1"或"2"或""，其中"1"代表一级类别，"2"代表二级类别,""代表不做类别限制'
 
     # 确保所有的商品都在分类的列表中
-    product_data = pd.read_csv(CONFIG["database_path"])
-    all_second_level_category = list(set(product_data['二级分类'].tolist()))
-    all_first_level_category = list(set(product_data['一级分类'].tolist()))
-
+    if CONFIG["simulation_data"]:
+        product_data = pd.read_csv(CONFIG["database_path"])
+        all_second_level_category = list(set(product_data['二级分类'].tolist()))
+        all_first_level_category = list(set(product_data['一级分类'].tolist()))
+    else:
+        category_data = await get_all_categories_list()
+        all_first_level_category = category_data["all_first_level_category"]
+        all_second_level_category = category_data["all_second_level_category"]
     # 初始化一个列表，用于收集所有未找到的分类名称
     not_found_categories = []
     
@@ -112,6 +117,9 @@ async def call_store_keeper_scripts(
             salesman_id = para_main["salesman_id"]
             session_id = para_main["session_id"]
             request_id = str(index)
+            longitude = para_main["longitude"]
+            latitude = para_main["latitude"]
+            type = para_main["type"]
             category = requirement["category"]
             category_level = requirement["category_level"]
             model = CONFIG["model_for_store_keeper"]
@@ -124,6 +132,9 @@ async def call_store_keeper_scripts(
                 salesman_id=salesman_id,
                 session_id=session_id,
                 request_id=request_id,
+                longitude=longitude,
+                latitude=latitude,
+                type = type,
                 category=category,
                 category_level=category_level,
                 model=model
@@ -506,7 +517,7 @@ async def call_store_keeper_scripts(
 
 
 async def main():
-    final_report = await call_store_keeper_scripts([{"category_level":"2","category":"包装饮用水","content":"为我推荐20种单价小于2元的饮用水"}],para_main={"salesman_id":"111","session_id":"1"})
+    final_report = await call_store_keeper_scripts([{"category_level":"2","category":"包装饮用水","content":"为我推荐20种单价小于2元的饮用水"}],para_main={"salesman_id":"111","session_id":"1","longitude":"111.111","latitude":"22.22","type":"salesperson"})
     print(final_report)
 
 if __name__ == "__main__":

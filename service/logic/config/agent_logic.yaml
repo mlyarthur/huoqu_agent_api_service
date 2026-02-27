@@ -1,13 +1,16 @@
 context_path: "service/logic/contexts"
 store_keeper_context_path: "/home/wangyuhang/project/b2b_bw_agent_2026.1.19.13.00/service/logic/contexts/store_keeper"
 
-simulation_data: false
+simulation_data: true
 database_path: "service/logic/config/synthetic_product_data_easy.csv"
+
+url_database_server: "10.18.155.32"
+url_database_port: 8006
 
 url_server: "http://localhost:8004/sse"
 memory_url: "http://localhost:8008"
-base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-api_key: "sk-45083c4f1d06473292d259996036fa06" 
+base_url: "https://coding.dashscope.aliyuncs.com/v1"
+api_key: "sk-sp-d90773e87a064123a33e1e6a04d38633" 
 base_url_for_subagent: "https://api.kuai.host/v1/"
 api_key_for_subagent: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
 model: 'qwen3.5-plus'

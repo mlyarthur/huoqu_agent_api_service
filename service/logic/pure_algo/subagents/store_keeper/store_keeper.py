@@ -19,6 +19,7 @@ import portalocker
 from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 import math
 import copy
+from service.logic.pure_algo.utils.get_product_data import get_product_data_use_keyword_comprehensive_with_commission,get_product_data_use_ids_comprehensive,get_product_data_use_category_comprehensive
 CONFIG = load_config()
 
 
@@ -27,7 +28,7 @@ class OpenAIAgent_STORE_KEEPER:
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
     """
     
-    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,request_id:str,category:str,category_level:str,model: str = "gpt-3.5-turbo"):
+    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,request_id:str,longitude:str,latitude:str,type:str,category:str,category_level:str,model: str = "gpt-3.5-turbo"):
         """
         初始化Agent
         
@@ -43,7 +44,11 @@ class OpenAIAgent_STORE_KEEPER:
 
         self.function_map = {"turn_to_home_page":turn_to_home_page,
                              "search_key_word_in_products":search_key_word_in_products}
-        self.para_main = {"category":category,"category_level":category_level}
+        self.para_main = {"category":category,"category_level":category_level,
+        "salesman_id":salesman_id,
+        "longitude":longitude,
+        "latitude":latitude,
+        "type":type}
         
         # 初始化OpenAI客户端[8](@ref)
         self.client = AsyncOpenAI(
@@ -118,10 +123,10 @@ class OpenAIAgent_STORE_KEEPER:
         return self
 
     @classmethod
-    async def create(cls, base_url: str, api_key: str, salesman_id: str, session_id: str,request_id: str, category: str,category_level: str, model: str = "gpt-3.5-turbo"):
+    async def create(cls, base_url: str, api_key: str, salesman_id: str, session_id: str,request_id: str, longitude:str,latitude:str,type:str, category: str,category_level: str, model: str = "gpt-3.5-turbo"):
         """异步工厂方法，用于创建并完全初始化一个实例"""
         # 1. 同步创建实例（调用__init__）
-        instance = cls(base_url, api_key, salesman_id, session_id, request_id, category,category_level, model)
+        instance = cls(base_url, api_key, salesman_id, session_id, request_id, longitude,latitude,type,category,category_level, model)
         # 2. 异步初始化实例
         await instance.initialize()
         # 3. 返回完全准备好的实例
@@ -667,15 +672,19 @@ async def turn_to_home_page(para,para_main) -> str:
     try:
         ############可使用数据库读取替代，即只读类别数据，并按照地区进行筛选、排序#############
         # 读取数据
-        product_data = pd.read_csv(CONFIG["database_path"])
+        if CONFIG["simulation_data"]:
+            product_data = pd.read_csv(CONFIG["database_path"])
+            # 过滤数据
+            if para_main["category_level"] == "1":
+                filtered_data = product_data.loc[product_data['一级分类'] == para_main["category"], :]
+            if para_main["category_level"] == "2":
+                filtered_data = product_data.loc[product_data['二级分类'] == para_main["category"], :]
+            if para_main["category_level"] == "":
+                filtered_data = copy.deepcopy(product_data)
+        else:
+            filtered_data = await get_product_data_use_category_comprehensive(para_main["category_level"],para_main["category"],para_main)
         
-        # 过滤数据
-        if para_main["category_level"] == "1":
-            filtered_data = product_data.loc[product_data['一级分类'] == para_main["category"], :]
-        if para_main["category_level"] == "2":
-            filtered_data = product_data.loc[product_data['二级分类'] == para_main["category"], :]
-        if para_main["category_level"] == "":
-            filtered_data = copy.deepcopy(product_data)
+        
 
         #################################################################################
 
@@ -824,7 +833,10 @@ async def search_key_word_in_products(para,para_main):
     try:
         ############可使用数据库读取替代，即只读类别数据，并按照地区进行筛选、排序#############
         # 读取数据
-        product_data = pd.read_csv(CONFIG["database_path"])
+        if CONFIG["simulation_data"]:
+            product_data = pd.read_csv(CONFIG["database_path"])
+        else:
+            product_data = await get_product_data_use_keyword_comprehensive_with_commission(para["keyword"],para_main)
         # 过滤数据
         if para_main["category"] == "" or para_main["category_level"] == "":
             filtered_data = copy.deepcopy(product_data)
@@ -932,7 +944,11 @@ async def complete_task_and_give_products(para,para_main):
 
 
         # 第二步，检查商品名称和商品id的实际对应关系
-        product_df = pd.read_csv(CONFIG['database_path'])
+        if CONFIG["simulation_data"]:
+            product_df = pd.read_csv(CONFIG['database_path'])
+        else:
+            ids = list(set([item["product_id"] for item in para["products"]]))
+            product_df = await get_product_data_use_ids_comprehensive(ids,para_main)
         # 过滤数据
         if para_main["category"] == "" or para_main["category_level"] == "":
             filtered_data = copy.deepcopy(product_df)
@@ -1014,6 +1030,9 @@ async def main():
                                     salesman_id=salesman_id,
                                     session_id=session_id,
                                     request_id=request_id,
+                                    longitude="111.111",
+                                    latitude = "22.22",
+                                    type = "salesperson",
                                     category=category,
                                     category_level=category_level,
                                     model=model)

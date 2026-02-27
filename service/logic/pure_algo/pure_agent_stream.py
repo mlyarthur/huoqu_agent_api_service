@@ -32,6 +32,7 @@ import uuid
 from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 import httpcore
 from service.logic.pure_algo.memories.memory_retrieve_requests import send_memory_retrieve_requessts
+from service.logic.pure_algo.utils.get_product_data import get_product_data_use_ids_rough,get_product_data_use_ids_comprehensive
 import time
 CONFIG = load_config()
 
@@ -59,7 +60,8 @@ class OpenAIAgent_HQ:
         self.para_main = {"salesman_id":salesman_id,
                           "session_id":session_id,
                           "longitude":longitude,
-                          "latitude":latitude}
+                          "latitude":latitude,
+                          "type":"salesperson"}
         # self.function_map = {"find_products_in_second_category":find_products_in_second_category,
         #             "search_key_word_in_products":search_key_word_in_products,
         #             "search_event":search_event}
@@ -127,6 +129,7 @@ class OpenAIAgent_HQ:
         self.system_prompt_hq = SystemPrompts.system_prompt_hq
         self.system_prompt_round_out = SystemPrompts.system_prompt_round_out
         self.system_prompt_enforce_summary = SystemPrompts.system_prompt_enforce_summary
+        self.memories = ""
 
         self.server_url = CONFIG['url_server']
         self.n_try_to_give_order = 0
@@ -420,7 +423,7 @@ class OpenAIAgent_HQ:
                     para = match["parameters"]
                     
                     #assert comprehensive_json_validation(str(para))[0]#首先确保json格式的字符串是正确的
-                    json_data = await complete_task_with_order(para,context_path)
+                    json_data = await complete_task_with_order(para,context_path,para_main=self.para_main)
                     if json_data["data"]["reasoning"]["stage"] != "3":
                         save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":"complete_task_with_order","tool_use_success":False},salesman_id,session_id)
                         tool_used = True
@@ -664,10 +667,24 @@ class OpenAIAgent_HQ:
     
     async def multi_chat(self, user_input: str, context_path:str,longitude:str,latitude:str,salesman_id:str,session_id:str,max_round=5) -> str:
         try:
-
+            # 首先确认是否存在商品分类信息提取错误的提示，如果存在，直接返回错误信息并结束对话
+            if "商品分类信息提取错误" in self.system_prompt_hq:
+                yield json.dumps({"code": 200,
+                                "msg": "ok",
+                                "data":{
+                                    "reasoning":{
+                                        "role":"1",
+                                        "result": "网络错误，请稍后重试",
+                                        "stage":"4"},
+                                    "product": {'content':json_data["content"],'products':[],'question':[]}
+                                    }
+                                })
             await self.add_mcp_tool()
             logger.info('成功获取mcp工具')
-            
+            # 获取记忆
+            memories = send_memory_retrieve_requessts(salesman_id,session_id,longitude,latitude,user_input)
+            self.memories = memories
+            logger.info(f"意图识别阶段记忆提取成功:\n{memories}")
             save_to_json(json_path=context_path,
                         save_dict={"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude},salesman_id=salesman_id,session_id=session_id)
             messages = read_json(context_path,salesman_id,session_id)
@@ -704,16 +721,17 @@ class OpenAIAgent_HQ:
                                     "product": []
                                     }
                                 })
-                # 获取记忆
+                # 获取更加详细的记忆
                 memories = send_memory_retrieve_requessts(salesman_id,session_id,longitude,latitude,json_data["detailed_requirements"])
+                self.memories = memories
                 logger.info("记忆提取成功")
                 # 如果有工具可用，添加工具描述到系统提示[1](@ref)
                 if self.tools:
                     tool_descriptions = "\n".join([f"- {tool['name']}: {tool['description']}" 
                                                 for tool in self.tools])
                     main_system_prompt = SystemPrompts.system_prompt_hq + f"\n\n你可以使用以下工具:\n{tool_descriptions}" + self.detailed_requirements
-                if memories:
-                    main_system_prompt += f"\n\n{memories}"
+                if self.memories:
+                    main_system_prompt += f"\n\n{self.memories}"
                 save_to_json(json_path=context_path,
                             save_dict={"role": "system", "content": main_system_prompt,"position":"main","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                 messages = read_json(context_path,salesman_id,session_id)
@@ -775,7 +793,7 @@ class OpenAIAgent_HQ:
                                         para = match["parameters"]
                                         #assert comprehensive_json_validation(str(para))[0]#首先确保json格式的字符串是正确的
                                         para = json.loads(match.group(1))
-                                        json_data = await complete_task_with_order(para,context_path,True)
+                                        json_data = await complete_task_with_order(para,context_path,True,para_main=self.para_main)
                                         if json_data["data"]["reasoning"]["stage"] != "3":
                                             save_to_json(context_path,{"role":"assistant","content":response,"position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                                             save_to_json(context_path,{"role":"assistant","content":json_data["data"]["reasoning"]["result"],"position":"think","tool_use":'complete_task_with_order',"tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
@@ -837,7 +855,8 @@ class OpenAIAgent_HQ:
         在第一次对话既没有调用工具、又没有出现结束标志、又没有给出方案的时候，识别其是不是需要返回给用户进行展示的内容。
         '''
         messages = [item for item in messages if item["role"] != "system"]
-        messages.append({"role": "system", "content": self.system_prompt_of_intent_recognization})
+        messages.append({"role": "system", "content": self.system_prompt_of_intent_recognization + "\n\n" + self.memories})
+
         n_try_max = 5
         n_try = 0
         while n_try <= n_try_max:
@@ -1295,11 +1314,17 @@ def validate_product_structure(data):
     
     return True
 
-def enhance_product_dict(product_dict):
+async def enhance_product_dict(product_dict):
     """
     根据product_df增强product_dict中的产品信息
     """
-    product_df = pd.read_csv(CONFIG["database_path"])
+    if CONFIG["simulation_data"]:
+        product_df = pd.read_csv(CONFIG["database_path"])
+    else:
+        ids = [[prod["product_id"] for prod in item['product']] for item in product_dict]
+        ids = list(set([item for sublist in ids for item in sublist]))
+        product_df = await get_product_data_use_ids_rough(ids)
+    
     # 创建一个字典，key是商品id，value是商品信息
     product_info_dict = {}
     
@@ -1439,218 +1464,14 @@ def clean_agent_response_precise(text):
         cleaned = ""
     return cleaned
 
-async def search_event(para:dict):
-    return "以下为附近区域热点事件：下周将会有周杰伦的演唱会在周边举办"
 
 
-# 自定义格式化函数
-def format_product_row(row):
-    return f"**商品名称**：{row['商品名称']}  \n" \
-           f"**品牌**：{row['品牌']}  \n" \
-           f"**规格**：{row['规格']}  \n" \
-           f"**售价**：{row['进价']}  \n" \
-           f"{'-'*50}"
 
-
-async def find_products_in_second_category(para: dict):
-    '''
-    从数据库中检索属于特定二级分类的商品的信息，按供货商分组返回
-    '''
-    max_search_num = 10
-    category_id = para["category_ids"]
-    product_data = pd.read_csv(CONFIG["database_path"])
-    out_of_limit_prompt = ""
+async def cali_product_dict(product_dict,meta_data,context_path,wild,para_main):
     
-    try:
-        if len(category_id) > max_search_num:
-            category_id = random.sample(category_id, max_search_num)
-            out_of_limit_prompt = f"注意：超过{max_search_num}个类别限制，随机选择其中{max_search_num}个类别查询\n"
-        
-        category_id = [int(item) for item in category_id[:min(max_search_num, len(category_id))]]
-        
-        filtered_data = product_data.loc[product_data['二级分类ID'].isin(category_id), :]
-        selected_columns = ["商品名称", "商品id", "品牌", "规格", "进价", "二级分类", "供货商ID", "供货商最小发货货值","起送件数"]
-        product_subset = filtered_data[selected_columns]
-        product_subset = product_subset.sort_values(by="供货商ID")
-        
-        # 按供货商分组
-        result_lines = []
-        if out_of_limit_prompt:
-            result_lines.append(out_of_limit_prompt)
-        
-        # 统计信息
-        result_lines.append("=== 查询结果统计 ===")
-        result_lines.append(f"总计商品数量: {len(product_subset)}")
-        result_lines.append(f"涉及供货商数量: {product_subset['供货商ID'].nunique()}")
-        result_lines.append(f"涉及商品类别: {', '.join(product_subset['二级分类'].unique().tolist())}")
-        result_lines.append("")
-        
-        # 按供货商分组显示
-        for supplier_id, group in product_subset.groupby("供货商ID"):
-            result_lines.append(f"=== 供货商 {supplier_id} ===")
-            result_lines.append(f"商品数量: {len(group)}")
-            result_lines.append(f"经营类别: {', '.join(group['二级分类'].unique().tolist())}")
-            result_lines.append(f"最小发货货值: {group['供货商最小发货货值'].iloc[0]}")
-            result_lines.append("")
-            
-            # 商品列表
-            result_lines.append("商品列表:")
-            for index, row in group.iterrows():
-                line = f"  - 商品名称：{row['商品名称']} | 商品id：{row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']} | 起送件数：{row['起送件数']}"
-                result_lines.append(line)
-            
-            result_lines.append("")  # 空行分隔
-        
-        compact_text = "\n".join(result_lines)
-        
-    except Exception as e:
-        compact_text = f"查询出错: {str(e)}"
-    
-    return compact_text
-
-
-#aaa= find_products_in_second_category([68,69,79])
-def comprehensive_search(dataframe, keyword, weights={'商品名称': 0.5, '品牌': 0.3, '规格': 0.2}, overall_threshold=10):
-    """
-    综合多列信息进行搜索，为每行生成综合匹配分数。
-    优化版：完全匹配优先，其次按相似度排序。
-    
-    参数:
-        dataframe: 要搜索的DataFrame
-        keyword: 搜索关键词
-        weights: 各列的权重
-        overall_threshold: 综合分数阈值
-    
-    返回:
-        带综合评分的匹配结果，完全匹配在前，部分匹配在后。
-    """
-    results = []
-    
-    for idx, row in dataframe.iterrows():
-        total_score = 0
-        # 新增：标记是否在任何列中存在完全匹配
-        has_exact_match = False 
-
-        for column, weight in weights.items():
-            if column in row and pd.notna(row[column]):
-                text = str(row[column])
-                
-                # 判断是否为完全匹配（关键词完整出现在字段中）
-                if keyword.lower() in text.lower():
-                    score = 100
-                    has_exact_match = True # 设置完全匹配标志
-                else:
-                    # 部分匹配使用模糊匹配
-                    score = fuzz.partial_ratio(keyword.lower(), text.lower())
-                
-                total_score += score * weight
-        
-        # 只有当总分达到阈值时才记录
-        if total_score >= overall_threshold:
-            results.append({
-                'index': idx,
-                'score': total_score,
-                # 新增一个标志位，用于后续排序：完全匹配的项此标志为1，部分匹配为0
-                'exact_match': 1 if has_exact_match else 0,
-                'row': row
-            })
-    
-    # 修改排序规则：先按“是否完全匹配”降序，再按“综合得分”降序
-    # 这样所有完全匹配的项会排在前面，并且在完全匹配组内按相似度得分高低排序
-    results.sort(key=lambda x: (x['exact_match'], x['score']), reverse=True)
-    
-    # 转换为DataFrame
-    if results:
-        result_df = pd.DataFrame([r['row'] for r in results])
-        result_df['综合匹配度'] = [r['score'] for r in results]
-        # 可选：添加一个列来指示匹配类型
-        result_df['匹配类型'] = ['完全匹配' if r['exact_match'] else '部分匹配' for r in results]
-        return result_df
-    else:
-        return pd.DataFrame()
-
-
-
-async def search_key_word_in_products(para: dict):
-    '''
-    从数据库中检索包含关键词的商品信息，按供货商分组返回
-    
-    参数:
-        keyword: 搜索关键词
-        category_ids: 搜索范围，空列表表示全局搜索
-    '''
-    keyword = para["keyword"]
-    category_ids = para["category_ids"]
-    
-    try:
-        # 1. 加载数据并过滤范围
-        product_data = pd.read_csv(CONFIG["database_path"])
-        
-        if len(category_ids) > 0:
-            product_data = product_data.loc[product_data['二级分类ID'].isin(category_ids), :]
-        
-        # 2. 执行关键词搜索
-        matched_products = comprehensive_search(product_data, keyword)
-        
-        if matched_products.empty:
-            return f"关键词 '{keyword}' 未检索到相关商品"
-        
-        # 3. 限制结果数量
-        out_of_limit_prompt = ""
-        if matched_products.shape[0] > 200:
-            matched_products = matched_products.head(200)
-            out_of_limit_prompt = f"注意：匹配结果超过200条，仅显示前200个商品\n"
-        
-        # 4. 排序
-        matched_products = matched_products.sort_values(by="供货商ID")
-        
-        # 5. 按供货商分组构建结果
-        result_lines = []
-        if out_of_limit_prompt:
-            result_lines.append(out_of_limit_prompt)
-        
-        # 6. 统计信息
-        result_lines.append("=== 关键词搜索结果统计 ===")
-        result_lines.append(f"搜索关键词: {keyword}")
-        if len(category_ids) > 0:
-            result_lines.append(f"搜索范围: 指定的 {len(category_ids)} 个类别")
-        else:
-            result_lines.append(f"搜索范围: 全部商品")
-        result_lines.append(f"总计匹配商品数量: {len(matched_products)}")
-        result_lines.append(f"涉及供货商数量: {matched_products['供货商ID'].nunique()}")
-        result_lines.append(f"涉及商品类别: {', '.join(matched_products['二级分类'].unique().tolist())}")
-        result_lines.append("")
-        
-        # 7. 按供货商分组显示
-        for supplier_id, group in matched_products.groupby("供货商ID"):
-            result_lines.append(f"=== 供货商 {supplier_id} ===")
-            result_lines.append(f"商品数量: {len(group)}")
-            result_lines.append(f"经营类别: {', '.join(group['二级分类'].unique().tolist())}")
-            result_lines.append(f"最小发货货值: {group['供货商最小发货货值'].iloc[0]}")
-            result_lines.append("")
-            
-            # 商品列表
-            result_lines.append("商品列表:")
-            for index, row in group.iterrows():
-                line = f"  - 商品名称：{row['商品名称']} | 商品id：{row['商品id']} | 品牌：{row['品牌']} | 规格：{row['规格']} | 售价：{row['进价']} | 二级分类：{row['二级分类']} | 起送件数：{row['起送件数']}"
-                result_lines.append(line)
-            
-            result_lines.append("")  # 空行分隔
-        
-        compact_text = "\n".join(result_lines)
-        
-    except Exception as e:
-        compact_text = f"查询出错: {str(e)}"
-    
-    return compact_text
-
-
-
-async def cali_product_dict(product_dict,meta_data,context_path,wild):
-
     try:
         merged_products = [dict(product, product_plan=plan['product_plan'],user_budget = plan['user_budget']) for plan in product_dict for product in plan['product']]
-        check_result,check_report = check_consistency_of_product_name_and_id(merged_products)
+        check_result,check_report = await check_consistency_of_product_name_and_id(merged_products)
         if not check_result:
             return {
                     "code": 200,
@@ -1664,10 +1485,10 @@ async def cali_product_dict(product_dict,meta_data,context_path,wild):
                         }
                     }
         else:
-            validation_results = check_product_plan_simple(merged_products)#验证可下单性
+            validation_results = await check_product_plan_simple(merged_products,para_main)#验证可下单性
             logger.info(validation_results[1])
             if validation_results[0]:
-                product_dict = enhance_product_dict(product_dict)
+                product_dict = await enhance_product_dict(product_dict)
                 product_dict = {"introduction":meta_data["introduction"],"question":meta_data["question"],"product_dict":product_dict}
                 logger.info(product_dict)
                 return {
@@ -1747,7 +1568,10 @@ async def complete_task_and_directly_tell(para: dict):
     n_max_return = 10
     product_id = [item['product_id'] for item in para["products"]]
 
-    product_df = pd.read_csv(CONFIG['database_path'])
+    if CONFIG["simulation_data"]:
+        product_df = pd.read_csv(CONFIG['database_path'])
+    else:
+        product_df = await get_product_data_use_ids_rough(product_id)
     real_name = product_df['商品名称'].tolist()
     real_id = product_df['商品id'].tolist()
     size = product_df['规格'].tolist()
@@ -1834,7 +1658,7 @@ async def complete_task_and_directly_tell(para: dict):
 
 
 
-async def complete_task_with_order(para: dict,context_path,wild=False):
+async def complete_task_with_order(para: dict,context_path,wild=False,para_main=None):
 
     assert "content" in para.keys()
     assert "question" in para.keys()
@@ -1869,16 +1693,21 @@ async def complete_task_with_order(para: dict,context_path,wild=False):
     
     assert validate_product_structure(json_data)
     #验证方案是否可以下单
-    return await cali_product_dict(json_data,meta_data,context_path,wild)
+    return await cali_product_dict(json_data,meta_data,context_path,wild,para_main)
 
 # 更简洁的版本，如果你不需要DataFrame
-def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tuple[bool, str]:
+async def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tuple[bool, str]:
     """
     简化版本的检查函数，只返回bool和字符串
     按供货商汇总问题，避免重复显示
     """
+
     from collections import defaultdict
-    product_data = pd.read_csv(CONFIG["database_path"])
+    if CONFIG["simulation_data"]:
+        product_data = pd.read_csv(CONFIG["database_path"])
+    else:
+        ids = list(set([item["product_id"] for item in plan_json]))
+        product_data = await get_product_data_use_ids_rough(ids)
     # 将方案JSON转换为DataFrame以便处理
     plan_df = pd.DataFrame(plan_json)
     plans = plan_df['product_plan'].unique()
@@ -1919,13 +1748,17 @@ def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tuple[boo
             
     
 # 更简洁的版本，如果你不需要DataFrame
-def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
+async def check_product_plan_simple(plan_json: List[Dict],para_main) -> Tuple[bool, str]:
     """
     简化版本的检查函数，只返回bool和字符串
     按供货商汇总问题，避免重复显示
     """
+
     from collections import defaultdict
-    product_data = pd.read_csv(CONFIG["database_path"])
+    if CONFIG["simulation_data"]:
+        product_data = pd.read_csv(CONFIG["database_path"])
+    else:
+        product_data = await get_product_data_use_ids_comprehensive(list(set([item["product_id"] for item in plan_json])),para_main)
     # 将方案JSON转换为DataFrame以便处理
     plan_df = pd.DataFrame(plan_json)
     plans = plan_df['product_plan'].unique()
@@ -2118,98 +1951,6 @@ def check_product_plan_simple(plan_json: List[Dict]) -> Tuple[bool, str]:
 
     return overall_passed, result_str
 
-
-def validate_order_plan(product_dict: List[Dict[str, Any]]) -> Dict[str, Tuple[bool, List[str]]]:
-    """
-    验证订单方案是否满足发货限制
-    
-    参数:
-        product_dict: 订单方案列表
-    
-    返回:
-        Dict[方案名, Tuple[是否通过, 错误信息列表]]
-    """
-    product_data = pd.read_csv(CONFIG["database_path"])
-    # 创建商品ID到商品信息的映射
-    product_info = product_data.set_index('商品id')
-
-    # 按方案分组
-    plans = defaultdict(list)
-    for item in product_dict:
-        plan_name = item['product_plan']
-        plans[plan_name].append(item)
-    
-    # 验证结果字典
-    validation_results = {}
-    
-    for plan_name, plan_items in plans.items():
-        errors = []
-        
-        # 1. 检查每个商品的起送件数
-        for item in plan_items:
-            product_id = item['product_id']
-            order_qty = item['product_qty']
-            
-            if product_id in product_info.index:
-                min_qty = product_info.loc[product_id, '起送件数']
-                
-                if order_qty < min_qty:
-                    errors.append(f"商品ID {product_id}({item['product_name']}) 订购{order_qty}件，低于起送件数{min_qty}")
-            else:
-                errors.append(f"商品ID {product_id} 不存在于商品数据库中")
-        
-        # 2. 按供货商分组，检查最低发货货值
-        supplier_items = defaultdict(list)
-        for item in plan_items:
-            if item['product_id'] in product_info.index:
-                supplier_id = product_info.loc[item['product_id'], '供货商ID']
-                supplier_items[supplier_id].append(item)
-        
-        for supplier_id, items in supplier_items.items():
-            # 计算该供货商的订单总金额
-            total_value = 0
-            for item in items:
-                product_id = item['product_id']
-                order_qty = item['product_qty']
-                
-                if product_id in product_info.index:
-                    cost_price = product_info.loc[product_id, '进价']
-                    total_value += cost_price * order_qty
-            
-            # 获取该供货商的最小发货货值
-            # 从第一个商品获取（同一个供货商的最小发货货值应该相同）
-            first_product_id = items[0]['product_id']
-            min_order_value = product_info.loc[first_product_id, '供货商最小发货货值']
-            
-            if total_value < min_order_value:
-                errors.append(f"供货商 {supplier_id} 订单金额{total_value:.2f}元，低于最小发货货值{min_order_value}元")
-        
-        # 判断方案是否通过
-        is_valid = len(errors) == 0
-        
-        # 如果没有错误，添加成功信息
-        if is_valid:
-            errors.append("方案验证通过")
-        
-        validation_results[plan_name] = (is_valid, errors)
-    
-    return validation_results
-
-def format_validation_results(results: Dict[str, Tuple[bool, List[str]]]) -> str:
-    """
-    格式化验证结果输出
-    """
-    output_lines = ["📊 订单方案验证结果", "=" * 50]
-    
-    for plan_name, (is_valid, errors) in results.items():
-        status = "✅ 通过" if is_valid else "❌ 存在不符合要求的地方，请修正"
-        output_lines.append(f"\n方案: {plan_name} ({status})")
-        output_lines.append("-" * 40)
-        
-        for error in errors:
-            output_lines.append(f"  {error}")
-    
-    return "\n".join(output_lines)
 
 def extract_json_simple(text: str):
     """

@@ -18,12 +18,13 @@ def send_memory_retrieve_requessts(salesman_id,session_id,longitude,latitude,que
         trigger_data = trigger_response.json()
         task_id = trigger_data['task_id']
         memory = trigger_data["message"]
+
         #logger.info(f"✅ 任务已触发，任务ID: {task_id}")
         return memory
         
     except requests.exceptions.RequestException as e:
         logger.warning(f"❌ 触发任务时发生错误: {e}")
-        return ""
+        return "记忆内容：暂无检索到任何记忆"
 
 # memory = send_memory_retrieve_requessts(salesman_id = "191000225",
 # session_id="1",

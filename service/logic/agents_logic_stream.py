@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 import random
 import os
-from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY,OpenAIAgent_HQ,search_key_word_in_products,find_products_in_second_category,extract_json_simple,save_to_json
+from service.logic.pure_algo.pure_agent_stream import OpenAIAgent_HY,OpenAIAgent_HQ,extract_json_simple,save_to_json
 import asyncio
 from service.logic.config.load_config import load_config
 from utils.reply import reply
@@ -360,7 +360,7 @@ async def main():
 
     
     
-    # """主函数，自动遍历所有 yield"""
+    # # """主函数，自动遍历所有 yield"""
     # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     # # ✅ 使用 async for 自动遍历所有 yield
@@ -369,11 +369,11 @@ async def main():
     # role_list = []
     # #1236019可以用来研究一下方案格式的问题
     # async for result in huoqu_generate_products_agent(
-    #     salesman_id="191000225",
-    #     session_id = "2",
-    #     keyword="请根据我的个人偏好为我推荐最能代表我的个性的商品并解释为什么，类别你来选择，预算200，周围是学校",
-    #     longitude='120.036295',
-    #     latitude='30.334034'
+    #     salesman_id="127",
+    #     session_id = "1",
+    #     keyword="帮我看下数据库中有哪些碳酸饮料，并且用优化工具为我制定一个预算2000元的进货方案，主要面向大学生",
+    #     longitude='117.227',
+    #     latitude='31.820'
     # #我订单中的商品来自哪个供货商，我需要进行核查"
     # ):  
     #     result = eval(result)
@@ -388,26 +388,57 @@ async def main():
     # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
 
-    #从预先准备的问题中序贯输入模型
-    import time
-    start_time = time.time()
-    from service.logic.test_examples import TEST_EXAMPLE as test_examples
+
+
+
+    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
-    for example in test_examples:
-        print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-        async for result in huoqu_generate_products_agent(
-        salesman_id=example['salesman_id'],
-        session_id='1',
-        keyword=example['keyword'],
-        longitude=example['longitude'],
-        latitude=example['latitude']
-        #我订单中的商品来自哪个供货商，我需要进行核查"
-        ):
-            result = eval(result)
-        print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-    end_time = time.time()
-    elapsed_time = end_time - start_time
-    print(f"代码运行了 {elapsed_time:.4f} 秒")
+    # ✅ 使用 async for 自动遍历所有 yield
+    stage_list = []
+    response_list = []
+    role_list = []
+    #1236019可以用来研究一下方案格式的问题
+    async for result in huoqu_generate_products_agent(
+        salesman_id="191000225",
+        session_id = "1",
+        keyword="我需要一个方案，这个方案中只包含一款可口可乐商品，预算2000元，面向学生",
+        longitude='120.037000',
+        latitude='30.335000'
+    #我订单中的商品来自哪个供货商，我需要进行核查"
+    ):  
+        result = eval(result)
+
+        # stage = result.get("stage", "未知阶段")
+        # role = result.get("role",None)#货涯和货渠
+        # response = result["result"]
+        # stage_list.append(stage)
+        # response_list.append(response)
+        # role_list.append(role)
+
+    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+
+
+
+    #从预先准备的问题中序贯输入模型
+    # import time
+    # start_time = time.time()
+    # from service.logic.test_examples import TEST_EXAMPLE as test_examples
+    
+    # for example in test_examples:
+    #     print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    #     async for result in huoqu_generate_products_agent(
+    #     salesman_id=example['salesman_id'],
+    #     session_id='1',
+    #     keyword=example['keyword'],
+    #     longitude=example['longitude'],
+    #     latitude=example['latitude']
+    #     #我订单中的商品来自哪个供货商，我需要进行核查"
+    #     ):
+    #         result = eval(result)
+    #     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    # end_time = time.time()
+    # elapsed_time = end_time - start_time
+    # print(f"代码运行了 {elapsed_time:.4f} 秒")
     
 if __name__ == "__main__":
     asyncio.run(main())
