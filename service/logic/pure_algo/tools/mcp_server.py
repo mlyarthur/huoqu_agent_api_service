@@ -1,17 +1,20 @@
 from fastmcp import FastMCP, Context
-from typing import Annotated, List,TypedDict
+from typing import Annotated, List,TypedDict,Optional
 from pydantic import Field
 import pandas as pd
 import random
 from service.logic.config.load_config import load_config
 from find_products_in_second_category.scripts import find_products_in_second_category_scripts
 from search_key_word_in_products.scripts import search_key_word_in_products_scripts
-from optimal_order_plan.scripts import optimal_order_plan_scripts
+from optimal_order_plan.scripts_csv_template import optimal_order_plan_scripts
 from call_store_keeper.script import call_store_keeper_scripts
+from web_search.get_deepseek_txcloud_news_scripts import search_news
+from get_order_recorder.scripts import get_order_information
 import time
 import json
 import os
 import portalocker
+
 # 创建 MCP 服务器实例
 mcp = FastMCP("ProductCatalog")
 
@@ -122,6 +125,104 @@ def get_tool_roles():
 
 
 
+# @mcp.tool(
+#     description='''【功能概述】
+# 商品订单优化求解器。当需求复杂、难以手动制定实际可发货的采购方案时，自动计算满足预算和约束的最优购买组合。
+# 【调用时机】
+# 用户需求复杂，难以手动计算时
+# 需要验证方案是否“实际可发货”时
+# 作为制定方案的参考依据
+# 【参数结构】
+# <|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{
+#   "content": [
+#     {
+#       "product_plan": "方案名称（字符串，必填）",
+#       "user_budget": 用户总预算（整数，必填）,
+#       "advantage": "方案优点描述（字符串，必填）",
+#       "product": [
+#         {
+#           "product_id": 商品ID（整数，必填）,
+#           "product_name": "商品名称（字符串，必填）",
+#           "product_weight": 商品权重（0-1小数，必填）,
+#           "product_priority": 商品购买的优先级 （0-1小数，必填）
+#           "product_cost": 商品单价（整数，必填）,
+#           "must_buy": 是否必须购买（布尔值，必填）,
+#           "spend_upper_bound": 该商品最大花销（整数，可选）,
+#           "spend_lower_bound": 该商品最低花销（整数，可选）
+#         }
+#         // ... 更多商品
+#       ],
+#       "product_collection_constraint": [
+#         {
+#           "constraint_name": "约束名称（字符串）",
+#           "product_collection": [商品ID1（int格式）, 商品ID2（int格式）,...],
+#           "collection_spend_budget": 集合总预算（整数）
+#         }
+#         // ... 更多约束（若无约束则可不打印"product_collection_constraint"键值对）
+#       ]
+#     }
+#     // ... 更多方案
+#   ]
+# }<|tool_call_end|>
+# 关键说明
+# 用户预算：填写用户指定的预算，若无明确数字，可设定合理值
+# 商品权重：0-1之间，数值越大越重要，方案会优先分配预算
+# 商品优先权：0-1之间，区别于商品权重，数值越大的商品越优先保留在方案中，在预算不足的时候，将按顺序删去该系数最小的商品，直到预算可以满足为止。注意，如果用户同时需求两种类别的商品，比如100元预算同时需要牛奶和酸奶，则不论是哪一种搭配方案，牛奶和酸奶的商品优先权可以从大到小在两种商品之间交错排列，防止让酸奶的优先权整体大于牛奶或牛奶的优先权整体大于酸奶，导致预算较低的时候首先排除了所有的酸奶或者所有的牛奶，使得最终的方案是偏向一种商品的。
+# 必买/选买：关键商品设为must_buy:true，次要商品设为false
+# 单品花销限制：
+# 用户有明确要求时填写spend_upper_bound/spend_lower_bound
+# 若无要求，可不打印这两个字段
+# 上下限不要设相同值，保留缓冲空间
+# 集合约束：
+# 仅当用户对商品子集有明确预算要求时使用
+# 如“牛奶类只能花500元”
+# 无特殊要求时，不打印集合约束的键值对即可视为没有约束
+# 调用格式
+# <|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":[方案数据]}<|tool_call_end|>
+# 示例场景
+# 场景1：用户要求牛奶+方便面，总预算1000元，牛奶类限500元
+# 工具调用：<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{
+#   "content": [
+#     {
+#       "product_plan": "牛奶方便面组合",
+#       "user_budget": 1000,
+#       "advantage": "营养均衡，预算分配合理",
+#       "product": [
+#         {"product_id": 101, "product_name": "纯牛奶", "product_weight": 0.8, "product_priority": 1.0,"product_cost": 50, "must_buy": true},
+#         {"product_id": 102, "product_name": "酸奶", "product_weight": 0.6,"product_priority": 0.9, "product_cost": 40, "must_buy": false},
+# 		{"product_id": 103, "product_name": "袋装方便面", "product_weight": 0.8, "product_priority": 1.0,"product_cost": 50, "must_buy": true},…（方便面产品）
+#       ],
+#       "product_collection_constraint": [
+#         {
+#           "constraint_name": "牛奶类商品预算500元",
+#           "product_collection": [101, 102],
+#           "collection_spend_budget": 500
+#         }
+#       ]
+#     }
+#   ]
+# }<|tool_call_end|>
+# 场景2：用户仅指定总预算2000，购买方便面，无额外约束
+# 工具调用：<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{
+#   "content": [
+#     {
+#       "product_plan": "方便面多品牌基础方案",
+#       "user_budget": 2000,
+#       "advantage": "性价比高",
+#       "product": [...]
+# },
+# …（其它方案）
+#   ]
+# }<|tool_call_end|>
+# 【使用建议】
+# 遇到复杂需求时优先调用
+# 构造参数时确保关键商品标记为must_buy
+# 集合约束仅在用户明确要求时打印
+# 单种商品的花销上下限参数只在用户明确指定的时候打印
+# 不要让重复商品（不同ID但相同或几乎相同名称）出现在同一个方案中
+# ''',
+# exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
+# )
 @mcp.tool(
     description='''【功能概述】
 商品订单优化求解器。当需求复杂、难以手动制定实际可发货的采购方案时，自动计算满足预算和约束的最优购买组合。
@@ -136,17 +237,18 @@ def get_tool_roles():
       "product_plan": "方案名称（字符串，必填）",
       "user_budget": 用户总预算（整数，必填）,
       "advantage": "方案优点描述（字符串，必填）",
-      "product": [
-        {
+      "product_template": "product参数中矩阵的列名（字符串的列表，必填）,其中列名的集合如下：{
           "product_id": 商品ID（整数，必填）,
           "product_name": "商品名称（字符串，必填）",
           "product_weight": 商品权重（0-1小数，必填）,
           "product_priority": 商品购买的优先级 （0-1小数，必填）
           "product_cost": 商品单价（整数，必填）,
           "must_buy": 是否必须购买（布尔值，必填）,
-          "spend_upper_bound": 该商品最大花销（整数，可选）,
-          "spend_lower_bound": 该商品最低花销（整数，可选）
-        }
+          "spend_upper_bound": 该商品最大花销（整数，可选，在没有明确要求的情况下不要设置该列名以精简格式）,
+          "spend_lower_bound": 该商品最低花销（整数，可选，在没有明确要求的情况下不要设置该列名以精简格式）
+        }",
+      "product": [
+        [候选商品信息，每一个元素对应product_template中的每一个列名],
         // ... 更多商品
       ],
       "product_collection_constraint": [
@@ -168,7 +270,7 @@ def get_tool_roles():
 必买/选买：关键商品设为must_buy:true，次要商品设为false
 单品花销限制：
 用户有明确要求时填写spend_upper_bound/spend_lower_bound
-若无要求，可不打印这两个字段
+若无要求，可不设置这两个字段，或者设置为null
 上下限不要设相同值，保留缓冲空间
 集合约束：
 仅当用户对商品子集有明确预算要求时使用
@@ -184,10 +286,11 @@ def get_tool_roles():
       "product_plan": "牛奶方便面组合",
       "user_budget": 1000,
       "advantage": "营养均衡，预算分配合理",
+      "product_template": ["product_id", "product_name", "product_weight", "product_priority", "product_cost", "must_buy"],
       "product": [
-        {"product_id": 101, "product_name": "纯牛奶", "product_weight": 0.8, "product_priority": 1.0,"product_cost": 50, "must_buy": true},
-        {"product_id": 102, "product_name": "酸奶", "product_weight": 0.6,"product_priority": 0.9, "product_cost": 40, "must_buy": false},
-		{"product_id": 103, "product_name": "袋装方便面", "product_weight": 0.8, "product_priority": 1.0,"product_cost": 50, "must_buy": true},…（方便面产品）
+        [101,"纯牛奶",0.8,1.0,50,true],
+        [102,"酸奶",0.6,0.9,40,false],
+        [103,"袋装方便面",0.8,1.0,50,true]
       ],
       "product_collection_constraint": [
         {
@@ -206,6 +309,7 @@ def get_tool_roles():
       "product_plan": "方便面多品牌基础方案",
       "user_budget": 2000,
       "advantage": "性价比高",
+      "product_template":[...],
       "product": [...]
 },
 …（其它方案）
@@ -235,29 +339,66 @@ async def optimal_order_plan(
 
 
 @mcp.tool(
-    description='''【功能】搜索业务员附近地理位置的关键事件，比如演唱会、音乐会、商业活动等。
-【调用时机】当用户询问周边事件，或者需要结合周边事件进行决策时。
+    description='''【功能】根据查询请求搜索新闻事件。
+【调用时机】当用户需要询问周边事件新闻，或者需要结合周边事件进行决策时。
 【参数说明】
-- request:对周边事件的诉求，比如："请为我提供周边事件" 
+- query:对周边事件的诉求，比如："请为我提供最新的合肥市的食品安全新闻" 
 【调用格式示例】
 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
-用户: 周边最近会发生什么
-回答: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"request": "周边事件"}<|tool_call_end|>
+用户: 我在合肥市，最近有没有发生什么食品安全问题
+回答: <|tool_call_begin|>functions.web_search:num<|tool_call_argument_begin|>{"query": "合肥市即周边有没有近期发生的食品安全问题"}<|tool_call_end|>
 ''',
 exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )
-async def search_event(
-    request: Annotated[
+async def web_search(
+    query: Annotated[
         str, 
         Field(description="搜索周边事件的请求")
     ],
     para_main: dict = None # 重要：被排除的参数必须提供默认值
 ) -> str:
+    
     try:
-        output = "根据您的请求，检索到近期附近将举办春节专场音乐会"
+        output = await search_news(query)
         return output
     except Exception as e:
         return f"查询出错: {str(e)}"
+
+
+
+@mcp.tool(
+    description='''【功能】查询用户的下单记录。
+【调用时机】当用户需要查询历史订单相关的问题的时候，比如询问订单进度或者查询售后状态
+【参数说明】
+- days_limit:int类型，需要查询最近多少天的订单，输入Null视为查询所有订单
+- keyword:str类型，潜在的匹配关键词。
+【调用格式示例】
+工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
+用户: 我最近三天订了一箱可乐，现在进行到什么状态了
+回答: <|tool_call_begin|>functions.get_order_recorder:num<|tool_call_argument_begin|>{"days_limit": 3,"keyword":"可乐"}<|tool_call_end|>
+''',
+exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
+)
+async def get_order_recorder(
+    days_limit: Annotated[
+        Optional[int], 
+        Field(default=None, description="需要查询最近多少天的订单，输入Null视为查询所有订单")
+    ] = None,
+    keyword: Annotated[
+        Optional[str], 
+        Field(default=None, description="潜在匹配的关键词，若无此需求，可以为Null")
+    ] = None,
+    para_main: Optional[dict] = None
+) -> str:
+    
+    try:
+        output = await get_order_information(days_limit=days_limit,
+                                       keyword=keyword,
+                                       para_main=para_main)
+        return output
+    except Exception as e:
+        return f"查询出错: {str(e)}"
+
 
 
 @mcp.tool(
@@ -277,6 +418,8 @@ async def search_event(
 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"1","category":"方便速食","content":"为我返回30种主流的方便食品的商品清单，包含主流品牌的主流口味，以辅助我构建2000元的订单方案"}]}<|tool_call_end|>
 场景：你也不知道目标商品可能会在哪一个分类中，需要从全体商品中进行查询，此时把"category_level"和"category"参数设置为空字符串即可
 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"","category":"","content":商品查询请求}]}<|tool_call_end|>
+
+务必注意！所有的类别名称和类别的等级，请务必严格遵循数据库中真实存在的类别，比如，用户需要零食，不能直接搜索"零食"类别，因为数据库中没有"零食"分类，此时应该探索和零食相关的真实存在的类别。
 ''',
 exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )

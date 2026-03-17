@@ -192,7 +192,7 @@ if __name__ == "__main__":
     uvicorn.run(
         "memory_service:app",
         host="0.0.0.0",
-        port=8008,
+        port=8009,
         reload=False,  # 开发环境热重载
         log_level="info"
     )

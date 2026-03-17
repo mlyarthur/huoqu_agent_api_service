@@ -10,20 +10,11 @@ async def calculate_commission(
     salesman_id: Optional[str] = None,
     salesman_longitude: Optional[float] = None,
     salesman_latitude: Optional[float] = None,
-    timeout: int = 10
+    timeout: int = 10,
+    max_retries: int = 3
 ) -> dict:
     """
-    异步计算商品佣金
-    
-    Args:
-        products_id: 商品ID列表
-        salesman_id: 业务员ID（可选）
-        salesman_longitude: 业务员经度（可选）
-        salesman_latitude: 业务员纬度（可选）
-        timeout: 请求超时时间（秒）
-    
-    Returns:
-        佣金计算结果字典
+    简单重试机制的佣金计算
     """
     url = f"http://{CONFIG['url_database_server']}:{CONFIG['url_database_port']}/algo/commission_cal"
     
@@ -34,38 +25,46 @@ async def calculate_commission(
         "salesman_latitude": salesman_latitude
     }
     
-    # 创建超时配置
-    timeout_config = aiohttp.ClientTimeout(total=timeout)
+    for attempt in range(max_retries):
+        try:
+            timeout_config = aiohttp.ClientTimeout(total=timeout)
+            
+            async with aiohttp.ClientSession(timeout=timeout_config) as session:
+                async with session.post(url, json=payload) as response:
+                    result = await response.json()
+                    
+                    # 检查业务逻辑是否成功
+                    if result.get("code") == 200:
+                        return result
+                    
+                    # 如果是最后一次尝试，返回错误
+                    if attempt == max_retries - 1:
+                        return result
+                    
+        except (asyncio.TimeoutError, aiohttp.ClientError) as e:
+            # 如果是最后一次尝试，返回错误
+            if attempt == max_retries - 1:
+                return {
+                    "code": 500 if isinstance(e, aiohttp.ClientError) else 408,
+                    "message": f"请求失败: {str(e)} (重试{max_retries}次)",
+                    "data": None
+                }
+            
+            # 等待后重试
+            await asyncio.sleep(1 * (attempt + 1))
+            
+        except Exception as e:
+            return {
+                "code": 500,
+                "message": f"未知错误: {str(e)}",
+                "data": None
+            }
     
-    try:
-        async with aiohttp.ClientSession(timeout=timeout_config) as session:
-            async with session.post(url, json=payload) as response:
-                # 检查HTTP状态码
-
-                #response.raise_for_status()
-                # 解析JSON响应
-                result = await response.json()
-                return result
-                
-    except asyncio.TimeoutError:
-        return {
-            "code": 408,
-            "message": f"请求超时（{timeout}秒）",
-            "data": None
-        }
-    except aiohttp.ClientError as e:
-        return {
-            "code": 500,
-            "message": f"HTTP请求错误: {str(e)}",
-            "data": None
-        }
-    except Exception as e:
-        return {
-            "code": 500,
-            "message": f"未知错误: {str(e)}",
-            "data": None
-        }
-
+    return {
+        "code": 500,
+        "message": f"重试{max_retries}次后失败",
+        "data": None
+    }
 def main():
     products_id = ["197","198","199"]
     salesman_id = "127"

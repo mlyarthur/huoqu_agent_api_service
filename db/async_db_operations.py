@@ -570,7 +570,126 @@ async def get_supplier_third_party_shipping_amount_orm(db_session: Optional[Asyn
             logger.error(f"查询供货商三方起运额失败：{str(e)}")
             return []
 
+# 23 获取指定天数内的指定业务员的订单的粗略信息
+async def get_recent_orders_of_salesman(
+    days_limit: int, 
+    salesman_id: int,
+    db_session: Optional[AsyncSession] = None
+) -> List[Dict[str, Any]]:
+    """
+    获取指定天数内指定业务员的订单信息
+    
+    Args:
+        days_limit: 天数限制，获取最近多少天的数据
+        salesman_id: 业务员ID
+        db_session: 可选的数据库会话，如果不提供则创建新会话
+    
+    Returns:
+        包含粗略信息的字典列表
+    """
+    # 计算开始日期
+    end_date = datetime.now()
+    start_date = end_date - timedelta(days=days_limit)
+    
+    async def _execute_query(session: AsyncSession):
+        try:
+            raw_sql = text("""
+                SELECT 
+                    order_no as order_no,
+                    create_time as create_time,
+                    status as status,
+                    cancel_status as cancel_status,
+                    after_sales_status as after_sales_status,
+                    uid as uid
+                FROM wzb_order
+                WHERE create_time >= :start_date_param
+                  AND create_time <= :end_date_param
+                  AND uid = :salesman_id_param
+            """)
+            
+            result = await session.execute(
+                raw_sql,
+                {
+                    "start_date_param": start_date,
+                    "end_date_param": end_date,
+                    "salesman_id_param": salesman_id
+                }
+            )
+            
+            order_data = [dict(row) for row in result.mappings()]
+            return order_data
+            
+        except Exception as e:
+            logger.error(f"查询业务员订单位置信息失败：{str(e)}")
+            return []
+    
 
+    if db_session:
+        return await _execute_query(db_session)
+    else:
+        async with AsyncSessionLocal() as session:
+            return await _execute_query(session)
+
+# 23.1 获取指定天数内的指定业务员的订单细节
+async def get_recent_orders_detail_of_salesman(
+    days_limit: int, 
+    salesman_id: int,
+    db_session: Optional[AsyncSession] = None
+) -> List[Dict[str, Any]]:
+    """
+    获取指定天数内指定业务员的订单详细信息
+    
+    Args:
+        days_limit: 天数限制，获取最近多少天的数据
+        salesman_id: 业务员ID
+        db_session: 可选的数据库会话，如果不提供则创建新会话
+    
+    Returns:
+        包含订单详细信息的字典列表
+    """
+    # 计算开始日期
+    end_date = datetime.now()
+    start_date = end_date - timedelta(days=days_limit)
+    
+    async def _execute_query(session: AsyncSession):
+        try:
+            raw_sql = text("""
+                SELECT 
+                    order_no as order_no,
+                    product_name as product_name,
+                    price as price,
+                    pay_num as pay_num,
+                    pay_price as pay_price,
+                    uid as uid
+                FROM wzb_order_detail
+                WHERE create_time >= :start_date_param
+                  AND create_time <= :end_date_param
+                  AND uid = :salesman_id_param
+            """)
+            
+            result = await session.execute(
+                raw_sql,
+                {
+                    "start_date_param": start_date,
+                    "end_date_param": end_date,
+                    "salesman_id_param": salesman_id
+                }
+            )
+            
+            order_data = [dict(row) for row in result.mappings()]
+            return order_data
+            
+        except Exception as e:
+            logger.error(f"查询业务员订单详细信息失败：{str(e)}")
+            return []
+    
+
+    if db_session:
+        return await _execute_query(db_session)
+    else:
+        async with AsyncSessionLocal() as session:
+            return await _execute_query(session)
+        
 ##########################################################################################################
 
 # 计算佣金专用的函数

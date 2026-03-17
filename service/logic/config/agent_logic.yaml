@@ -1,21 +1,25 @@
 context_path: "service/logic/contexts"
 store_keeper_context_path: "/home/wangyuhang/project/b2b_bw_agent_2026.1.19.13.00/service/logic/contexts/store_keeper"
 
-simulation_data: true
+simulation_data: false
 database_path: "service/logic/config/synthetic_product_data_easy.csv"
 
 url_database_server: "10.18.155.32"
 url_database_port: 8006
 
 url_server: "http://localhost:8004/sse"
-memory_url: "http://localhost:8008"
-base_url: "https://coding.dashscope.aliyuncs.com/v1"
-api_key: "sk-sp-d90773e87a064123a33e1e6a04d38633" 
+memory_url: "http://localhost:8009"
+base_url: "https://api.kuai.host/v1/"
+api_key: "sk-VUCFDm1RSwrv1MnyfyfEPB4EsLFo2ZBwRqsHCHTtX3OgJz3Q" 
 base_url_for_subagent: "https://api.kuai.host/v1/"
 api_key_for_subagent: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
-model: 'qwen3.5-plus'
+model: 'kimi-k2.5'
 model_for_memory_system: 'qwen3-14b'
 model_for_store_keeper: 'qwen3-14b'
+
+base_url_for_txcloud: "https://api.lkeap.cloud.tencent.com/v1"
+api_key_for_txcloud: "sk-EYhmlZFEzUuQeRxxOQU45l3V0KwT0qMAXoSoNquGgsRS7gnD"
+
 
 # kimi-k2的官方api
 # api_key: sk-dwCAgIZXKgPvWzymUkuORONJsaDmidbiHeEJ0TSf0xyhDwkJ
@@ -44,3 +48,5 @@ positional_memory_path: 'service/logic/memory_data_base/positional_memory/'
 personal_memory_path: 'service/logic/memory_data_base/personal_memory/'
 
 embeding_model_path: '/home/wangyuhang/model/all-MiniLM-L6-v2'
+
+distance_threshold_of_request_for_position_information: 0.2

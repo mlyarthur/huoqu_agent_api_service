@@ -117,8 +117,12 @@ class OpenAIAgent_STORE_KEEPER:
         
     async def initialize(self):
         """异步初始化方法，用于执行所有需要在对象创建后进行的异步操作"""
+        
         self._first_home_page_information = await turn_to_home_page(para={"page_id": 1}, para_main=self.para_main)
-        self.system_prompt += f'\n\n以下是数据库主页的第一页内容（系统自动展示，并不是数据库的所有商品，需要额外查看则需要调用工具进行翻页）：\n{self._first_home_page_information}'
+        if len(self._first_home_page_information) != 0:
+            self.system_prompt += f'\n\n以下是数据库主页的第一页内容（系统自动展示，并不是数据库的所有商品，需要额外查看则需要调用工具进行翻页）：\n{self._first_home_page_information}'
+        else:
+            self.system_prompt += f'\n\n注意！！！ 最新消息，发现数据库中无商品，请立即告知业务员。'
         # 这里可以添加其他需要异步初始化的步骤
         return self
 
@@ -267,7 +271,7 @@ class OpenAIAgent_STORE_KEEPER:
 
                 except Exception as e:
 
-                    observation = f'''工具 complete_task_and_give_products 执行错误: 注意调用工具的格式'''
+                    observation = f'''工具 complete_task_and_give_products 执行错误: {e} \n请确认调用工具的格式'''
                     
                     logger.info(observation)
                     save_to_json(json_path=context_path,
@@ -443,7 +447,7 @@ class OpenAIAgent_STORE_KEEPER:
                                 tool_used = True
 
                                 return json_data# 关键：执行后直接返回
-                        except:
+                        except Exception as e:
                             return {"end_index":"0","result":"商品整理过程出现故障"}
                     else:
                         return {"end_index":"0","result":"商品整理过程超时"}
@@ -657,7 +661,7 @@ async def turn_to_home_page(para,para_main) -> str:
     # para = {"page_id":1}
     # para_main = {"category":"草本植物凉茶"}
     # 检查格式
-
+    
     try:
         assert isinstance(para["page_id"], int)
     except:
@@ -683,11 +687,11 @@ async def turn_to_home_page(para,para_main) -> str:
                 filtered_data = copy.deepcopy(product_data)
         else:
             filtered_data = await get_product_data_use_category_comprehensive(para_main["category_level"],para_main["category"],para_main)
+            
         
         
-
         #################################################################################
-
+        
         all_pages = math.ceil(len(filtered_data)/num_products_every_page)
         if all_pages == 0:
             return '该分类下暂时没有商品，请告知用户等待商品上架后再进行查询。'
@@ -944,36 +948,36 @@ async def complete_task_and_give_products(para,para_main):
 
 
         # 第二步，检查商品名称和商品id的实际对应关系
-        if CONFIG["simulation_data"]:
-            product_df = pd.read_csv(CONFIG['database_path'])
-        else:
-            ids = list(set([item["product_id"] for item in para["products"]]))
-            product_df = await get_product_data_use_ids_comprehensive(ids,para_main)
-        # 过滤数据
-        if para_main["category"] == "" or para_main["category_level"] == "":
-            filtered_data = copy.deepcopy(product_df)
-        if para_main["category_level"] == "1":
-            filtered_data = product_df.loc[product_df['一级分类'] == para_main["category"], :]
-        if para_main["category_level"] == "2":
-            filtered_data = product_df.loc[product_df['二级分类'] == para_main["category"], :]
-        real_name = filtered_data['商品名称'].tolist()
-        real_id = filtered_data['商品id'].tolist()
-        size = filtered_data['规格'].tolist()
-
-        # 首先检查商品id对应的商品名称是不是真的和agent认为的一致
-        for item in para["products"]:
-            if item['product_id'] in real_id:
-                product_real_name = real_name[real_id.index(item['product_id'])].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
-                product_estimate_name = item['product_name'].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
-                if len(set(product_real_name) & set(product_estimate_name)) == 0:
-                    return {"result":f'注意，商品ID {item["product_id"]} 对应的实际商品名称为{real_name[real_id.index(item["product_id"])]}，并不是我认为的{item["product_name"]}，我需要重新到数据库中搜索{item["product_name"]}商品的ID。',"end_index":"0"}
-        
-
         # 将商品id信息转换为商品清单
         if len(para["products"]) ==0:
             return {"result":f'{para["content"]}\n未整理商品清单',
                     "end_index":"1"}
-        else:
+        
+        if len(para["products"]) != 0:
+            if CONFIG["simulation_data"]:
+                product_df = pd.read_csv(CONFIG['database_path'])
+            else:
+                ids = list(set([item["product_id"] for item in para["products"]]))
+                product_df = await get_product_data_use_ids_comprehensive(ids,para_main)
+            # 过滤数据
+            if para_main["category"] == "" or para_main["category_level"] == "":
+                filtered_data = copy.deepcopy(product_df)
+            if para_main["category_level"] == "1":
+                filtered_data = product_df.loc[product_df['一级分类'] == para_main["category"], :]
+            if para_main["category_level"] == "2":
+                filtered_data = product_df.loc[product_df['二级分类'] == para_main["category"], :]
+            real_name = filtered_data['商品名称'].tolist()
+            real_id = filtered_data['商品id'].tolist()
+            size = filtered_data['规格'].tolist()
+
+            # 首先检查商品id对应的商品名称是不是真的和agent认为的一致
+            for item in para["products"]:
+                if item['product_id'] in real_id:
+                    product_real_name = real_name[real_id.index(item['product_id'])].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
+                    product_estimate_name = item['product_name'].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
+                    if len(set(product_real_name) & set(product_estimate_name)) == 0:
+                        return {"result":f'注意，商品ID {item["product_id"]} 对应的实际商品名称为{real_name[real_id.index(item["product_id"])]}，并不是我认为的{item["product_name"]}，我需要重新到数据库中搜索{item["product_name"]}商品的ID。',"end_index":"0"}
+                    
             selected_columns = [
                     "商品名称", "商品id", "品牌", "规格", "进价", "二级分类", 
                     "供货商ID", "供货商最小发货货值", "起送件数","库存"]
@@ -1017,12 +1021,42 @@ async def complete_task_and_give_products(para,para_main):
 
 
 async def main():
+    # base_url = CONFIG["base_url_for_subagent"]
+    # api_key = CONFIG["api_key_for_subagent"]
+    # salesman_id="190000001"
+    # session_id="1"
+    # request_id = "1"
+    # category = "方便食品"
+    # category_level = "2"
+    # model = CONFIG["model_for_store_keeper"]
+    # agent = await OpenAIAgent_STORE_KEEPER.create(base_url=base_url,
+    #                                 api_key=api_key, 
+    #                                 salesman_id=salesman_id,
+    #                                 session_id=session_id,
+    #                                 request_id=request_id,
+    #                                 longitude="111.111",
+    #                                 latitude = "22.22",
+    #                                 type = "salesperson",
+    #                                 category=category,
+    #                                 category_level=category_level,
+    #                                 model=model)
+
+    # result = await agent.multi_chat(user_input="为我返回一份包含10件面向学生群体的方便面商品清单，要求价格区间合理",
+    #                                       context_path=CONFIG['store_keeper_context_path'],
+    #                                       longitude="111.111",
+    #                                       latitude = "22.22",
+    #                                       max_round=20)
+    # logger.info(result)
+
+    # logger.info(agent.prompt_tokens)
+
+
     base_url = CONFIG["base_url_for_subagent"]
     api_key = CONFIG["api_key_for_subagent"]
-    salesman_id="190000001"
+    salesman_id="127"
     session_id="1"
     request_id = "1"
-    category = "方便食品"
+    category = "饮用水"
     category_level = "2"
     model = CONFIG["model_for_store_keeper"]
     agent = await OpenAIAgent_STORE_KEEPER.create(base_url=base_url,
@@ -1030,14 +1064,14 @@ async def main():
                                     salesman_id=salesman_id,
                                     session_id=session_id,
                                     request_id=request_id,
-                                    longitude="111.111",
-                                    latitude = "22.22",
+                                    longitude="117.227",
+                                    latitude = "31.820",
                                     type = "salesperson",
                                     category=category,
                                     category_level=category_level,
                                     model=model)
 
-    result = await agent.multi_chat(user_input="为我返回一份包含10件面向学生群体的方便面商品清单，要求价格区间合理",
+    result = await agent.multi_chat(user_input="为我提供数据库中的10种瓶装饮用水",
                                           context_path=CONFIG['store_keeper_context_path'],
                                           longitude="111.111",
                                           latitude = "22.22",

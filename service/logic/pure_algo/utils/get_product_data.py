@@ -2,6 +2,7 @@ from db.async_db_operations import get_all_category_orm, get_products_data_orm, 
 from service.logic.pure_algo.utils.cal_commision import calculate_commission
 from service.logic.pure_algo.utils.search_keyword_from_database import search_keyword_from_database
 from service.logic.pure_algo.utils.categroy_search_from_database import category_search_from_database
+from service.logic.pure_algo.error_class.error_class import DatabaseNetworkError
 from collections import defaultdict
 import pandas as pd
 from utils.logger import logger
@@ -12,7 +13,7 @@ import inspect
 async def safe_query(
     coro_func: Callable,  # 接收函数
     *args,
-    timeout: int = 10,
+    timeout: int = 3,
     max_retries: int = 5,
     **kwargs
 ) -> Any:
@@ -57,27 +58,42 @@ async def safe_query(
     return []  # 理论上不会执行到这里
 
 async def get_product_data_use_ids_comprehensive(ids:list, para_main:dict):
-    # 传入函数本身，而不是函数调用的结果
-    all_categories = await safe_query(get_all_category_orm)
+    
+    all_categories, all_brands, minimum_order_supplier, product_data = await asyncio.gather(
+          safe_query(get_all_category_orm),
+          safe_query(get_all_brand_orm),
+          safe_query(get_supplier_third_party_shipping_amount_orm),
+          safe_query(get_products_data_orm, ids),
+      )
+    
+    #all_categories = await safe_query(get_all_category_orm)# 这里不应该为空，为空代表网络差
+    if len(all_categories) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     all_categories = pd.DataFrame(all_categories)
 
-    all_brands = await safe_query(get_all_brand_orm)
+    #all_brands = await safe_query(get_all_brand_orm)# 这里不应该为空，为空代表网络差
+    if len(all_brands) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     all_brands = pd.DataFrame(all_brands)
     all_brands = all_brands.rename(columns={'id': 'brand_id', "name": "brand_name"})
 
-    # 注意：这个函数不需要参数
-    minimum_order_supplier = await safe_query(get_supplier_third_party_shipping_amount_orm)
+    #minimum_order_supplier = await safe_query(get_supplier_third_party_shipping_amount_orm)# 这里不应该为空，为空代表网络差
+    if len(minimum_order_supplier) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     minimum_order_supplier = pd.DataFrame(minimum_order_supplier)
     minimum_order_supplier["third_party_shipping_amount"] = minimum_order_supplier["third_party_shipping_amount"].astype(float)
 
     # 传入函数和参数
-    product_data = await safe_query(get_products_data_orm, ids)
+    #product_data = await safe_query(get_products_data_orm, ids)# 这里不应该为空，为空代表id错误或者网络差
+    if len(product_data) == 0:
+        raise DatabaseNetworkError(message="网络错误或商品id不正确，请修改后重试")
+    
     product_data = pd.DataFrame(product_data)
     product_data["product_price"] = product_data["product_price"].astype(float)
 
     if para_main["type"] == "salesperson":
         # 传入函数和参数
-        belonging_supplier_id = await safe_query(get_supplier_of_salesman_orm, para_main["salesman_id"])
+        belonging_supplier_id = await safe_query(get_supplier_of_salesman_orm, para_main["salesman_id"])# 这里为空需要识别一下，是报错还是真的为空
         belonging_supplier_id = [item["mer_id"] for item in belonging_supplier_id]
     else:
         belonging_supplier_id = []
@@ -115,9 +131,18 @@ async def get_product_data_use_ids_comprehensive(ids:list, para_main:dict):
     return product_data
 
 async def get_product_data_use_category_comprehensive(category_level:str,category:str,para_main:dict):
-    
-    all_categories = await safe_query(get_all_category_orm)
+
+    all_categories,all_brands,minimum_order_supplier = await asyncio.gather(
+          safe_query(get_all_category_orm),
+          safe_query(get_all_brand_orm),
+          safe_query(get_supplier_third_party_shipping_amount_orm),
+      )
+
+    #all_categories = await safe_query(get_all_category_orm)# 这里不应该为空，为空代表网络差
+    if len(all_categories) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（all_categories）")
     all_categories = pd.DataFrame(all_categories)
+
 
     # 先确定作者想要检索的类被id
     if category_level is None or category_level == "":
@@ -137,21 +162,36 @@ async def get_product_data_use_category_comprehensive(category_level:str,categor
                 first_category_id = ""
 
     category_data = await safe_query(category_search_from_database,para_main["salesman_id"],para_main["longitude"],para_main["longitude"],first_category_id,second_category_id)
-    assert category_data["code"] == 200
+
+    if category_data != []:
+        if category_data["code"] != 200 and category_data["data"] is None:
+            raise DatabaseNetworkError(message="数据库中暂不存在商品，不要继续查询其它页面了，也是一样的")
+        else: #说明该类别下的商品一件都没有，直接返回空的数据框即可
+            if category_data == []:
+                raise DatabaseNetworkError(message="网络延迟过高，请重试（category_data）")
+            
+    # assert category_data["code"] == 200
     category_data = pd.DataFrame(category_data["data"]["products"])
     category_data["product_id"] = category_data["product_id"].astype(int)
 
-    all_brands = await safe_query(get_all_brand_orm)
+
+    #all_brands = await safe_query(get_all_brand_orm)# 这里不应该为空，为空代表网络差
+    if len(all_brands) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（all_brands）")
     all_brands = pd.DataFrame(all_brands)
     all_brands = all_brands.rename(columns={'id': 'brand_id', "name": "brand_name"})
 
     # 注意：这个函数不需要参数
-    minimum_order_supplier = await safe_query(get_supplier_third_party_shipping_amount_orm)
+    #minimum_order_supplier = await safe_query(get_supplier_third_party_shipping_amount_orm)# 这里不应该为空，为空代表网络差
+    if len(minimum_order_supplier) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（minimum_order_supplier）")
     minimum_order_supplier = pd.DataFrame(minimum_order_supplier)
     minimum_order_supplier["third_party_shipping_amount"] = minimum_order_supplier["third_party_shipping_amount"].astype(float)
 
     # 传入函数和参数
-    product_data = await safe_query(get_products_data_orm, category_data["product_id"].tolist())
+    product_data = await safe_query(get_products_data_orm, category_data["product_id"].tolist())# 这里不应该为空，为空代表网络差
+    if len(product_data) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（product_data）")
     product_data = pd.DataFrame(product_data)
     product_data["product_price"] = product_data["product_price"].astype(float)
 
@@ -198,21 +238,43 @@ async def get_product_data_use_category_comprehensive(category_level:str,categor
 
 
 async def get_product_data_use_ids_comprehensive_with_commision(ids:list, para_main:dict):
+    all_categories,all_brands,minimum_order_supplier,product_data,commission_data = await asyncio.gather(
+          safe_query(get_all_category_orm),
+          safe_query(get_all_brand_orm),
+          safe_query(get_supplier_third_party_shipping_amount_orm),
+          safe_query(get_products_data_orm, ids),
+          calculate_commission(
+                products_id=ids,
+                salesman_id=para_main["salesman_id"],
+                salesman_longitude=para_main["longitude"],
+                salesman_latitude=para_main["latitude"]
+            ),
+      
+    )
+
     # 传入函数本身
-    all_categories = await safe_query(get_all_category_orm)
+    #all_categories = await safe_query(get_all_category_orm)# 这里不应该为空，为空代表网络差
+    if len(all_categories) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     all_categories = pd.DataFrame(all_categories)
 
-    all_brands = await safe_query(get_all_brand_orm)
+    #all_brands = await safe_query(get_all_brand_orm)# 这里不应该为空，为空代表网络差
+    if len(all_brands) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     all_brands = pd.DataFrame(all_brands)
     all_brands = all_brands.rename(columns={'id': 'brand_id', "name": "brand_name"})
 
     # 这个函数不需要 safe_query，因为它是同步的？
-    minimum_order_supplier = await get_supplier_third_party_shipping_amount_orm()
+    #minimum_order_supplier = await safe_query(get_supplier_third_party_shipping_amount_orm)# 这里不应该为空，为空代表网络差
+    if len(minimum_order_supplier) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     minimum_order_supplier = pd.DataFrame(minimum_order_supplier)
     minimum_order_supplier["third_party_shipping_amount"] = minimum_order_supplier["third_party_shipping_amount"].astype(float)
 
     # 传入函数和参数
-    product_data = await safe_query(get_products_data_orm, ids)
+    #product_data = await safe_query(get_products_data_orm, ids)# 这里不应该为空，为空代表网络差或者输入的id错误
+    if len(product_data) == 0:
+        raise DatabaseNetworkError(message="网络错误或商品id不正确，请修改后重试")
     product_data = pd.DataFrame(product_data)
     product_data["product_price"] = product_data["product_price"].astype(float)
 
@@ -225,16 +287,20 @@ async def get_product_data_use_ids_comprehensive_with_commision(ids:list, para_m
 
     # 获取每个商品的佣金
     # 使用 lambda 包装，因为 calculate_commission 是异步函数
-    commission_data = await safe_query(
-        lambda: calculate_commission(
-            products_id=ids,
-            salesman_id=para_main["salesman_id"],
-            salesman_longitude=para_main["longitude"],
-            salesman_latitude=para_main["latitude"]
-        )
-    )
-    
-    assert commission_data["code"] == 200  # 确保结果正常返回
+    # commission_data = await safe_query(
+    #     lambda: calculate_commission(
+    #         products_id=ids,
+    #         salesman_id=para_main["salesman_id"],
+    #         salesman_longitude=para_main["longitude"],
+    #         salesman_latitude=para_main["latitude"]
+    #     )
+    # )
+    if commission_data == []:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
+    else:
+        if commission_data["code"] != 200:
+            raise DatabaseNetworkError(message="网络延迟过高，请重试")
+        
     commission_data = pd.DataFrame(commission_data['data']['products'])
     commission_data["product_id"] = commission_data["product_id"].astype(int)
 
@@ -275,37 +341,55 @@ async def get_product_data_use_ids_comprehensive_with_commision(ids:list, para_m
     return product_data
 
 async def get_product_data_use_keyword_comprehensive_with_commission(keyword:str, para_main:dict):
+
+    all_categories,all_brands,minimum_order_supplier,product_data_keyword = await asyncio.gather(
+          safe_query(get_all_category_orm),
+          safe_query(get_all_brand_orm),
+          safe_query(get_supplier_third_party_shipping_amount_orm),
+          safe_query(search_keyword_from_database,keyword,para_main["salesman_id"], para_main["longitude"], para_main["latitude"])
+      )
+    
     # 传入函数本身
-    all_categories = await safe_query(get_all_category_orm)
+    #all_categories = await safe_query(get_all_category_orm)# 这里不应该为空，为空代表网络差
+    if len(all_categories) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（all_categories）")
     all_categories = pd.DataFrame(all_categories)
 
-    all_brands = await safe_query(get_all_brand_orm)
+    #all_brands = await safe_query(get_all_brand_orm)# 这里不应该为空，为空代表网络差
+    if len(all_brands) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试 （all_brands）")
     all_brands = pd.DataFrame(all_brands)
     all_brands = all_brands.rename(columns={'id': 'brand_id', "name": "brand_name"})
 
-    minimum_order_supplier = await get_supplier_third_party_shipping_amount_orm()
+    #minimum_order_supplier = await safe_query(get_supplier_third_party_shipping_amount_orm)# 这里不应该为空，为空代表网络差
+    if len(minimum_order_supplier) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（minimum_order_supplier）")
     minimum_order_supplier = pd.DataFrame(minimum_order_supplier)
     minimum_order_supplier["third_party_shipping_amount"] = minimum_order_supplier["third_party_shipping_amount"].astype(float)
 
 
-    product_data_keyword = await safe_query(search_keyword_from_database,keyword,para_main["salesman_id"], para_main["longitude"], para_main["latitude"])
-    
-    assert product_data_keyword["code"] == 200
+    #product_data_keyword = await safe_query(search_keyword_from_database,keyword,para_main["salesman_id"], para_main["longitude"], para_main["latitude"])# 这里允许为空，但是要判断是没有搜索到关键词为空还是超时等报错导致的为空，如果是前者，则需要包含有行名列名的dataframe，直接返回最终结果
+    if product_data_keyword == []:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（product_data_keyword）")
+    else:
+        if product_data_keyword["code"] != 200 and product_data_keyword["data"]["products"]:
+            raise DatabaseNetworkError(message=f"关键词 '{keyword}' 未找到相关商品")
+    if len(product_data_keyword["data"]["products"]) == 0:
+        raise ValueError(f"关键词 '{keyword}' 未找到相关商品")
     product_data_keyword = pd.DataFrame(product_data_keyword["data"]["products"])
     product_data_keyword["product_id"] = product_data_keyword["product_id"].astype(int)
     
-    # 注意，这里很可能返回的列表为空，如果为空，则需要 raise 一些报错信息
-    if product_data_keyword.empty:
-        raise ValueError(f"关键词 '{keyword}' 未找到相关商品")
 
     # 传入函数和参数
-    product_data = await safe_query(get_products_data_orm, product_data_keyword["product_id"].tolist())
+    product_data = await safe_query(get_products_data_orm, product_data_keyword["product_id"].tolist())# 这里不应该为空，为空代表网络差
+    if len(product_data) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试（product_data）")
     product_data = pd.DataFrame(product_data)
     product_data["product_price"] = product_data["product_price"].astype(float)
 
     if para_main["type"] == "salesperson":
         # 传入函数和参数
-        belonging_supplier_id = await safe_query(get_supplier_of_salesman_orm, para_main["salesman_id"])
+        belonging_supplier_id = await safe_query(get_supplier_of_salesman_orm, para_main["salesman_id"])# 这里不应该为空，为空代表网络差
         belonging_supplier_id = [item["mer_id"] for item in belonging_supplier_id]
     else:
         belonging_supplier_id = []
@@ -349,12 +433,21 @@ async def get_product_data_use_keyword_comprehensive_with_commission(keyword:str
 
 
 async def get_product_data_use_ids_rough(ids:list):
+    all_categories,product_data = await asyncio.gather(
+          safe_query(get_all_category_orm),
+          safe_query(get_products_data_orm, ids),
+      )
+    
     # 传入函数本身
-    all_categories = await safe_query(get_all_category_orm)
+    #all_categories = await safe_query(get_all_category_orm)# 这里不应该为空，为空代表网络差
+    if len(all_categories) == 0:
+        raise DatabaseNetworkError(message="网络延迟过高，请重试")
     all_categories = pd.DataFrame(all_categories)
 
     # 传入函数和参数
-    product_data = await safe_query(get_products_data_orm, ids)
+    #product_data = await safe_query(get_products_data_orm, ids)# 这里不应该为空，为空代表网络差或者输入的id错误
+    if len(product_data) == 0:
+        raise DatabaseNetworkError(message="网络错误或商品id不正确，请修改后重试")
     product_data = pd.DataFrame(product_data)
     product_data["product_price"] = product_data["product_price"].astype(float)
 
@@ -375,27 +468,40 @@ async def get_product_data_use_ids_rough(ids:list):
     return product_data
 
 async def main():
+    try:
+        para_main = {"salesman_id":"127",
+                    "session_id":"1",
+                    "longitude":"117.227",
+                    "latitude":"31.820",
+                    "type":"salesperson"}
 
-    para_main = {"salesman_id":"127",
-                "session_id":"1",
-                "longitude":"117.227",
-                "latitude":"31.820",
-                "type":"salesperson"}
+        print("================1=================")
+        product_data = await get_product_data_use_ids_comprehensive([197,198,199],para_main)
+        print(product_data)
+        print("================1=================")
 
-    product_data = await get_product_data_use_ids_comprehensive([197,198,199],para_main)
-    print(product_data)
+        print("================2=================")
+        product_data = await get_product_data_use_ids_comprehensive_with_commision([197,198,199],para_main)
+        print(product_data)
+        print("================2=================")
 
-    product_data = await get_product_data_use_ids_comprehensive_with_commision([197,198,199],para_main)
-    print(product_data)
+        print("================3=================")
+        product_data = await get_product_data_use_keyword_comprehensive_with_commission("水",para_main)
+        print(product_data)
+        print("================3=================")
 
-    product_data = await get_product_data_use_keyword_comprehensive_with_commission("水",para_main)
-    print(product_data)
+        print("================4=================")
+        product_data = await get_product_data_use_ids_rough([197,198,199])
+        print(product_data)
+        print("================4=================")
 
-    product_data = await get_product_data_use_ids_rough([197,198,199])
-    print(product_data)
+        print("================5=================")
+        product_data = await get_product_data_use_category_comprehensive(category_level="2",category="碳酸饮料",para_main=para_main)
+        print(product_data)
+        print("================5=================")
 
-    product_data = await get_product_data_use_category_comprehensive(category_level="2",category="碳酸饮料",para_main=para_main)
-    print(product_data)
+    except Exception as e:
+        print(f'发生错误：{e}')
 
 if __name__ == "__main__":
     import asyncio

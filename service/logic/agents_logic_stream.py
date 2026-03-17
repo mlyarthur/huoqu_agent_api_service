@@ -14,6 +14,7 @@ from service.logic.config.load_config import load_config
 from utils.reply import reply
 import requests
 from service.logic.pure_algo.memories.memory_extract_requests import send_memory_extract_requessts
+from service.logic.pure_algo.utils.cal_distance_change import get_is_position_changed
 CONFIG = load_config()
 
 
@@ -263,10 +264,13 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
     all_second_category_result_string = all_second_category_result_string[:-1]
 
 
-    
+    #判断用户位置是否较历史出现大范围的移动
+    is_position_changed = get_is_position_changed(longitude=longitude,
+                                     latitude=latitude,
+                                     salesman_id=salesman_id,
+                                     session_id=session_id)
 
-    
-    
+    start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     # 初始化Agent[7](@ref)
     agent_hq = OpenAIAgent_HQ(
         base_url=CONFIG['base_url'],#https://api.lkeap.cloud.tencent.com/v1",
@@ -275,7 +279,8 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
         salesman_id = salesman_id,
         session_id = session_id,
         longitude=longitude,
-        latitude=latitude
+        latitude=latitude,
+        is_position_changed = is_position_changed
     )
 
     # agent_hq = OpenAIAgent_HQ(
@@ -290,10 +295,16 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
     
     # 请求长短期记忆系统
     send_memory_extract_requessts(salesman_id,session_id)
-    
+
+    end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     excution_data_new = {"prompt_tokens":agent_hq.prompt_tokens,
-                     "completion_tokens":agent_hq.completion_tokens}
+                     "completion_tokens":agent_hq.completion_tokens,
+                     "salesman_id": salesman_id,
+                     "start_time":start_time,
+                     "end_time":end_time,
+                     "model":CONFIG['model']}
+    
     excution_save_path = CONFIG["context_path"] + f"/excution_data_{salesman_id}_{session_id}.json"
     if os.path.exists(excution_save_path):
         with open(excution_save_path, 'r', encoding='utf-8') as file:
@@ -360,38 +371,8 @@ async def main():
 
     
     
-    # # """主函数，自动遍历所有 yield"""
+    # """主函数，自动遍历所有 yield"""
     # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-    
-    # # ✅ 使用 async for 自动遍历所有 yield
-    # stage_list = []
-    # response_list = []
-    # role_list = []
-    # #1236019可以用来研究一下方案格式的问题
-    # async for result in huoqu_generate_products_agent(
-    #     salesman_id="127",
-    #     session_id = "1",
-    #     keyword="帮我看下数据库中有哪些碳酸饮料，并且用优化工具为我制定一个预算2000元的进货方案，主要面向大学生",
-    #     longitude='117.227',
-    #     latitude='31.820'
-    # #我订单中的商品来自哪个供货商，我需要进行核查"
-    # ):  
-    #     result = eval(result)
-
-    #     # stage = result.get("stage", "未知阶段")
-    #     # role = result.get("role",None)#货涯和货渠
-    #     # response = result["result"]
-    #     # stage_list.append(stage)
-    #     # response_list.append(response)
-    #     # role_list.append(role)
-
-    # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-
-
-
-
-
-    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
     # ✅ 使用 async for 自动遍历所有 yield
     stage_list = []
@@ -399,11 +380,11 @@ async def main():
     role_list = []
     #1236019可以用来研究一下方案格式的问题
     async for result in huoqu_generate_products_agent(
-        salesman_id="191000225",
+        salesman_id="60",
         session_id = "1",
-        keyword="我需要一个方案，这个方案中只包含一款可口可乐商品，预算2000元，面向学生",
-        longitude='120.037000',
-        latitude='30.335000'
+        keyword="帮我看下最近西湖大学附近有什么新闻，并根据这个新闻推荐一些可能受欢迎的商品",
+        longitude='117.227',
+        latitude='31.820'
     #我订单中的商品来自哪个供货商，我需要进行核查"
     ):  
         result = eval(result)
@@ -416,6 +397,36 @@ async def main():
         # role_list.append(role)
 
     print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+
+
+
+
+
+    # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    
+    # # ✅ 使用 async for 自动遍历所有 yield
+    # stage_list = []
+    # response_list = []
+    # role_list = []
+    # #1236019可以用来研究一下方案格式的问题
+    # async for result in huoqu_generate_products_agent(
+    #     salesman_id="191000225",
+    #     session_id = "1",
+    #     keyword="我需要两个方案，这两个方案中需要包含牛奶和碳酸饮料，每个方案中，每一种牛奶商品的采购预算不超过200，每个方案的总预算1000",
+    #     longitude='120.037000',
+    #     latitude='30.335000'
+    # #我订单中的商品来自哪个供货商，我需要进行核查"
+    # ):  
+    #     result = eval(result)
+
+    #     # stage = result.get("stage", "未知阶段")
+    #     # role = result.get("role",None)#货涯和货渠
+    #     # response = result["result"]
+    #     # stage_list.append(stage)
+    #     # response_list.append(response)
+    #     # role_list.append(role)
+
+    # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
 
 

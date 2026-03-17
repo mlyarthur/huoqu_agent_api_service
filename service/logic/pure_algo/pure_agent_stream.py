@@ -42,7 +42,7 @@ class OpenAIAgent_HQ:
     基于OpenAI API的智能Agent类，具备完整的对话历史记录功能
     """
     
-    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,longitude:str,latitude:str,model: str = "gpt-3.5-turbo",):
+    def __init__(self, base_url: str, api_key: str, salesman_id:str,session_id:str,longitude:str,latitude:str,is_position_changed:bool,model: str = "gpt-3.5-turbo",):
         """
         初始化Agent
         
@@ -96,35 +96,81 @@ class OpenAIAgent_HQ:
         历史上下文：用户询问数据库中是否有类似于可口可乐一类的产品。
         工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"**查询结果**  
 经过查询，本平台拥有以下类似于可口可乐的产品，比如：......","products":[{"product_id":商品id(int),"product_name":商品名称(str)},...（不能超过10个）],"question":[客户可能进一步了解的问题的列表]}<|tool_call_end|>)''',False)
-        self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"、"introduction"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。"introduction"为方案的总的开头索引，2-3句话即可，可以总结所有方案，也可以解释为什么使用当下方案，比如出于商品多样化考虑，比如因为某件商品搜索不到，所以处于替代考虑。json文件的格式要求为：[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！"question"中用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。注意，如果方案经过多轮调整才得到，并且并不符合用户最初的需求，那么"introduction"里要说明原因，比如客户要求三个方案，结果你就给了一个方案，你要解释为什么。
-以下为调用示例：
-        历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-        工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可），如果有需要特别解释的内容，请放在这里，比如某某商品难以达到要求,但是仍然给出参考方案",question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>''',False)
-        # self.add_tool("find_products_in_second_category", find_products_in_second_category, '''这是一个用于帮你提取属于特定二级类别id的所有商品信息的函数。如果需要调用此函数，需要使用特定的工具调用格式。请注意，该工具需要一个包含"categories_id"为键的字典，其值对应的为一个包含多个类别id的python列表，考虑到运行成本，可以最多填写10个id。如果有更大的需求，需要等下一轮对话的时候调用。以下为调用示例：
-        # 用户：请查询食品类别的商品
-        # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.find_products_in_second_category:num<|tool_call_argument_begin|>{"category_ids":[73,45,66,77,78]}<|tool_call_end|><|tool_calls_section_end|>''')
-        # self.add_tool("search_key_word_in_products", search_key_word_in_products, '''这是一个用于帮你匹配包含特定关键词的商品的函数，帮助你精准定位具体的商品，其会将你所输入的关键词和商品库中所有商品的名称、品牌、规格进行匹配，并返回匹配到的商品。如果需要调用此函数，需要准备一个字典，字典中包含"keyword"和"category_ids"两个键，其中"keyword"对应的值为你需要查询的关键词的字符串，"category_ids"对应的值为你想搜索的二级分类范围（列表形式），如果你想在全局进行搜索，则输入空列表即可。以下为调用示例：
-        # 用户：我需要你为我寻找肥皂相关产品
-        # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"肥皂", "category_ids":[1]}<|tool_call_end|><|tool_calls_section_end|>
-        # 用户：我需要你为我寻找所有康师傅的产品
-        # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.search_key_word_in_products:num<|tool_call_argument_begin|>{"keyword":"康师傅", "category_ids":[]}<|tool_call_end|><|tool_calls_section_end|>)''')
-        # self.add_tool("search_event", search_event, '''这是一个业务员所处位置即将发生的重大事件的查询器，可以为你提取周边即将发生的重大事件信息，以辅助你进行决策。比如，周边即将举办音乐节，那么矿泉水的需求量就会很大，这个信息可以在必要的节点帮助你决策。以下为调用示例：
-        # 历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-        # 工具调用范例：<|tool_calls_section_begin|><|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"业务员想知道附近的重大事件"}<|tool_call_end|><|tool_calls_section_end|>''')
+        
+#         self.add_tool("complete_task_with_order", complete_task_with_order, '''这是一个将订单方案返回给用户的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的订单方案返回给用户，需要使用此工具返回你的订单方案并结束对话。该工具需要的关键参数为一个包含"content"、"introduction"和"question"为键的字典，"content"的值对应的为一个具体方案的json格式数据。"question"为用户可能额外关心的三个问题的列表，具体格式例如：["1.了解更多..."，"2.尝试进一步搜索...",...]。"introduction"为方案的总的开头索引，2-3句话即可，可以总结所有方案，也可以解释为什么使用当下方案，比如出于商品多样化考虑，比如因为某件商品搜索不到，所以处于替代考虑。json文件的格式要求为：[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，如果用户没有明确预算，则你自己定一个合适的预算就可以，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。不要忘记顶层的content键和"question"哦！"question"中用户可能额外关心的问题需要使用用户的视角询问，询问的对象是你，而不是以你的角度询问。注意，如果方案经过多轮调整才得到，并且并不符合用户最初的需求，那么"introduction"里要说明原因，比如客户要求三个方案，结果你就给了一个方案，你要解释为什么。
+# 以下为调用示例：
+#         历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
+#         工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可），如果有需要特别解释的内容，请放在这里，比如某某商品难以达到要求,但是仍然给出参考方案",question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>''',False)
 
+        self.add_tool("complete_task_with_order", 
+                      complete_task_with_order, 
+                      '''【功能概述】
+订单方案对话器。当已获得足够信息可以直接生成可行的订单方案时，使用此工具整理并返回方案给用户，调用此工具即视为结束对话。
+【调用时机】
+掌握的信息已足够形成完整的订单方案
+需要告知用户最终订单方案并结束对话
+【参数结构】
+<|tool_call_begin|>functions.complete_task_with_order:num<|tool_call_argument_begin|>{
+  "product_template": "content"中参数"product"的列名的列表，列名的集合如下：{"product_id": 商品ID（整数，必填）, 
+  "product_name": "商品名称（字符串，必填）",
+  "product_qty": "商品购买数量（int，必填）", 
+  "product_cost": "此商品的单价（int或者float，必填）"}, 
+  "content": [
+    {"product_plan": "方案的名称",
+    "user_budget": "用户对方案的预算",
+    "advantage": "方案的优点",
+    "product": [
+        [候选商品信息，每一个元素对应product_template中的每一个列名],
+        // ... 更多商品
+      ],
+    "plan_cost": "方案的实际花费"},
+    // ... 更多方案（如果需要的话）
+    ],
+  "introduction": "总的方案介绍文本（字符串，必填，2-3句话，可以在此对一些潜在的异常状况进行解释）",
+  "question": [
+    "用户可能关心的第一个问题（字符串），从用户角度提问，询问的对象为货渠智能体",
+    "用户可能关心的第二个问题（字符串）", 
+    "用户可能关心的第三个问题（字符串）"
+  ]
+}<|tool_call_end|>
+【关键说明】
+content: 一个JSON数组，每个元素代表一个方案，其中"product"参数使用content_template定义的列顺序。content中不得包含任何数据库中不存在的商品或者编造商品！
+introduction: 方案总体介绍，2-3句话。如果方案与最初需求有出入，需在此说明原因（如：某些商品搜索不到但提供了替代方案；预算限制只能生成一个方案等）
+question: 以用户视角提出的三个可能关心的问题列表。问题应自然、相关，帮助用户进一步了解方案
+【调用示例】
+历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
+agent的回答：
+<|tool_call_begin|>functions.complete_task_with_order:num<|tool_call_argument_begin|>{
+"product_template": ["product_id", "product_name", "product_qty", "product_cost"],
+"content": [
+{
+"product_plan": "老人全屋清洁组合方案",
+"user_budget": 300,
+"advantage": "品类全面，涵盖消毒、洁厕、厨房、洗衣、空气清新等老人日常所需，全为大容量高性价比产品，满足长期使用需求",
+"product": [
+[0, "84消毒液1L/瓶（家居消毒型）", 6, 6],
+[358, "滴露消毒液1.2L/瓶（松木清香型）", 5, 40],
+[172, "威猛先生洁厕灵750ml/瓶（强效去垢型）", 4, 10],
+],
+"plan_cost": 286
+}
+],
+"introduction": "根据您300元的预算，我为您设计了一套全面的老人家庭清洁用品方案。由于部分您可能关注的特定品牌（如进口环保型）库存暂时不足，我基于主流国产品牌的大包装产品进行了搭配，确保覆盖全屋清洁场景且预算有较大富余。",
+"question": [
+"如果老人对某些香型比较敏感，可以怎样调整空气清新剂的种类？",
+"这些大容量清洁用品大约能用多长时间，需要分开购买还是一次性购买？",
+"平台上还有哪些类似的适合老人使用的产品？"
+]
+}<|tool_call_end|>
+''',
+        False)
         
-        #if CONFIG["simulation_data"]:
-        # product_data = pd.read_csv(CONFIG["database_path"])
-        # all_second_category_ids = product_data["二级分类ID"].tolist()
-        # all_second_category_names = product_data["二级分类"].tolist()
-        # all_second_category_ids_set = list(set(all_second_category_ids))
-        # all_second_category_names_set = [all_second_category_names[all_second_category_ids.index(item)] for item in all_second_category_ids_set]
-        # all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
-        # all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
-        # all_second_category_result_string = all_second_category_result_string[:-1]
-        #if not CONFIG["simulation_data"]:
-        
-        self.system_prompt_of_intent_recognization = SystemPrompts.system_prompt_of_intent_recognization
+
+
+        if is_position_changed:
+            self.system_prompt_of_intent_recognization = SystemPrompts.system_prompt_of_intent_recognization
+        else:
+            self.system_prompt_of_intent_recognization = SystemPrompts.system_prompt_of_intent_recognization_old_place
 
         self.system_prompt_hq = SystemPrompts.system_prompt_hq
         self.system_prompt_round_out = SystemPrompts.system_prompt_round_out
@@ -258,8 +304,18 @@ class OpenAIAgent_HQ:
                 # )
                 # import pdb;pdb.set_trace()
                 #logger.info(response.id)
-
+            elif "kimi" in self.model:
+                response = await self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    max_tokens=8000,
+                    extra_body={"thinking": {"type": "disabled"}},
+                    timeout=120
+                )
+                
+        
             else:
+                
                 response = await asyncio.wait_for(
                 self.client.chat.completions.create(
                     model=self.model,
@@ -268,6 +324,7 @@ class OpenAIAgent_HQ:
                 ),
                 timeout=120.0  # 超时时间，单位是秒（浮点数）
                 )
+
             #time.sleep(0.5)
             prompt_tokens = response.usage.prompt_tokens
             completion_tokens = response.usage.completion_tokens
@@ -324,7 +381,7 @@ class OpenAIAgent_HQ:
     #     return observation
     async def call_mcp_tool(self, tool_name, para):
         if not isinstance(para,dict):
-            observation = '工具调用出错，参数需要以字典的形式组织'
+            observation = '工具调用出错，请严格按照系统提示词中规定的格式进行调用，不要随意改变任何格式！'
         else:
             observation = None
             max_retries = 3
@@ -394,12 +451,11 @@ class OpenAIAgent_HQ:
         Returns:
             Agent的响应文本
         """
-
         #logger.info(response)
         messages = read_json(context_path,salesman_id,session_id)
-        if self.tools and "functions" in response:
+        if self.tools and "functions." in response:
             #首先检查是否调用了多个工具
-            if response.count("functions") > 1:
+            if response.count("functions.") > 1:
                 logger.info("一次只允许调用单个工具，检测到多工具调用，重新生成响应")
                 save_to_json(context_path,{"role":"assistant","content":"一次只允许调用单个工具，检测到多工具调用，重新生成响应","position":"think","tool_use":None,"tool_use_success":None},salesman_id,session_id)
                 return {
@@ -439,9 +495,8 @@ class OpenAIAgent_HQ:
 
                 except Exception as e:
 
-                    observation = f'''工具 complete_task_with_order 执行错误: 注意调用工具的格式和json格式的正确性！complete_task_with_order的调用指南如下：'''
-                    observation += '''\n这是一个结束任务的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的方案，需要使用此工具返回你的方案。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个具体方案的json格式数据。json文件的格式要求为：[{"product_plan":商品方案名称一,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},{"product_plan":商品方案名称二,"user_budget":用户期待的本方案的预算,"advantage":此方案的优点,"product":[{"product_id":商品id,"product_name":商品名称,"product_qty":购买数目,"product_cost":此商品的单价},...]},...（其它方案，如果有的话）]，这个列表中每一个字典为一个方案、字典中的"product_plan"为方案名称（str格式），"user_budget"为用户的预算（int格式），而不是你的这个方案实际花了多少钱，如果用户只给了粗略的预算并给出多个方案，则视作用户对每个方案的预算是一样的，"advantage"为这个方案的优点（str格式），"product"为方案中的商品信息列表，列表中每一个元素则包含商品id、商品名称、商品购买数目信息，其中商品id、商品购买数目和商品单价为int格式，商品名称为字符串格式。
-                    工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>'''
+                    observation = f'''工具 complete_task_with_order 执行错误: {e}'''
+                    observation += '''\n请检查该工具的调用格式'''
                     logger.info(observation)
                     save_to_json(json_path=context_path,
                                     save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_with_order","tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
@@ -484,10 +539,8 @@ class OpenAIAgent_HQ:
 
                     
                 except Exception as e:
-                    observation = f"工具 complete_task_and_directly_tell 执行错误: 注意调用工具的格式。"
-                    observation += '''\n这是一个结束任务的函数，调用这个函数意味着目前掌握的信息可以直接整理出切实可行的方案，需要使用此工具返回你的方案。该工具需要的关键参数为一个包含"content"为键的字典，其值对应的为一个需要告知客户的内容的字符串。以下为调用示例：
-                    历史上下文：从目前检索到的信息已经可以直接得到最终的方案了
-                    工具调用范例：<|tool_call_begin|>functions.complete_task_and_directly_tell:num<|tool_call_argument_begin|>{"content":"最终方案的json","introduction":方案的开头引文（2-3句话即可）,"question":三个用户可能关心的额外的问题的列表}<|tool_call_end|>'''
+                    observation = f"工具 complete_task_and_directly_tell 执行发生错误: {e}"
+                    observation += '''\n请检查该工具的调用格式'''
                     logger.info(observation)
                     save_to_json(json_path=context_path,
                                     save_dict={"role": "assistant", "content": observation,"position":"think","tool_use":"complete_task_and_directly_tell","tool_use_success":False},salesman_id=salesman_id,session_id=session_id)
@@ -512,6 +565,7 @@ class OpenAIAgent_HQ:
             tools_no_end = [item for item in self.tools if item["name"] not in ["complete_task_with_order","complete_task_and_directly_tell"]]
             for tool in tools_no_end:
                 if f'functions.{tool["name"]}' in response:
+                    
                     try:
                         if not tool['mcp_indicator']:#非mcp工具
                             #提取参数
@@ -542,6 +596,7 @@ class OpenAIAgent_HQ:
                             pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
                             #import pdb;pdb.set_trace()
                             match = self.extract_tool_parameters(response)
+
                             if match is None:
                                 observation = f"调用工具 {tool['name']} 的格式出错，注意，工具调用格式中的三个半角括号为<|tool_call_begin|>、<|tool_call_argument_begin|>以及<|tool_call_end|>，不要额外加入任何符号"
                                 save_to_json(json_path=context_path,
@@ -688,6 +743,7 @@ class OpenAIAgent_HQ:
             save_to_json(json_path=context_path,
                         save_dict={"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude},salesman_id=salesman_id,session_id=session_id)
             messages = read_json(context_path,salesman_id,session_id)
+            
             json_data = await self.intent_recognization(messages)
             
             logger.info(json_data["content"])
@@ -743,7 +799,7 @@ class OpenAIAgent_HQ:
 
                 logger.info(clean_agent_response_precise(response))
                 
-                
+
                 #开始工具调用循环
                 for round in range(max_round):
                     chat_data = await self.chat(context_path=context_path, response=response,salesman_id=salesman_id,session_id=session_id)
@@ -822,9 +878,9 @@ class OpenAIAgent_HQ:
                                             json_data["data"]["reasoning"]["result"] = "发现方案中存在商品信息错误，已将信息反馈给智能体"
                                             continue
                                         
-                                except:
+                                except Exception as e:
                                     save_to_json(json_path=context_path,
-                                        save_dict={"role": "assistant", "content": "监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
+                                        save_dict={"role": "assistant", "content": f"监测到上一次的回答没有调用工具结束对话或者工具调用格式不准确或者网络连接出错。报错为{e}。我已经用完了所有步数，需要立即直接用complete_task_with_order或者complete_task_and_directly_tell工具结束对话。所有返回的信息都不能暴露数据库隐私！","position":"think","tool_use":None,"tool_use_success":None},salesman_id=salesman_id,session_id=session_id)
                                 
                         break
 
@@ -861,6 +917,7 @@ class OpenAIAgent_HQ:
         n_try = 0
         while n_try <= n_try_max:
             n_try += 1
+            
             response = await self._call_openai_api(messages)
             messages.append({"role": "assistant", "content": response})
             try:
@@ -1568,104 +1625,118 @@ async def complete_task_and_directly_tell(para: dict):
     n_max_return = 10
     product_id = [item['product_id'] for item in para["products"]]
 
-    if CONFIG["simulation_data"]:
-        product_df = pd.read_csv(CONFIG['database_path'])
-    else:
-        product_df = await get_product_data_use_ids_rough(product_id)
-    real_name = product_df['商品名称'].tolist()
-    real_id = product_df['商品id'].tolist()
-    size = product_df['规格'].tolist()
-
-    # 首先检查商品id对应的商品名称是不是真的和agent认为的一致
-    #import pdb;pdb.set_trace()
-    for item in para["products"]:
-        if item['product_id'] in real_id:
-            product_real_name = real_name[real_id.index(item['product_id'])].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
-            product_estimate_name = item['product_name'].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
-            if len(set(product_real_name) & set(product_estimate_name)) == 0:
-                return {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result":f'注意，商品ID {item["product_id"]} 对应的实际商品名称为{real_name[real_id.index(item["product_id"])]}，并不是我认为的{item["product_name"]}。出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要重新到数据库中搜索{item["product_name"]}商品的ID。',
-                                "stage":"1"},
-                            "product": []
-                            }
-                        }
+    if len(product_id) != 0:
+        if CONFIG["simulation_data"]:
+            product_df = pd.read_csv(CONFIG['database_path'])
+        else:
+            product_df = await get_product_data_use_ids_rough(product_id)
     
+    
+        real_name = product_df['商品名称'].tolist()
+        real_id = product_df['商品id'].tolist()
+        size = product_df['规格'].tolist()
 
-    if len(product_id) <= n_max_return:
-        try:
-            assert all([id in real_id for id in product_id])
-            for i in range(len(para["products"])):
-                para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
-            return {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result":"",
-                                "stage":"4"},
-                            "product": para
+        # 首先检查商品id对应的商品名称是不是真的和agent认为的一致
+        #import pdb;pdb.set_trace()
+        for item in para["products"]:
+            if item['product_id'] in real_id:
+                product_real_name = real_name[real_id.index(item['product_id'])].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
+                product_estimate_name = item['product_name'].replace(" ", "").replace(",", "").replace("（", "").replace("）", "")
+                if len(set(product_real_name) & set(product_estimate_name)) == 0:
+                    return {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result":f'注意，商品ID {item["product_id"]} 对应的实际商品名称为{real_name[real_id.index(item["product_id"])]}，并不是我认为的{item["product_name"]}。出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要重新到数据库中搜索{item["product_name"]}商品的ID。',
+                                    "stage":"1"},
+                                "product": []
+                                }
                             }
-                        }
-        except:
-            return {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result":"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查",
-                                "stage":"1"},
-                            "product": []
+        
+
+        if len(product_id) <= n_max_return:
+            try:
+                assert all([id in real_id for id in product_id])
+                for i in range(len(para["products"])):
+                    para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
+                return {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result":"",
+                                    "stage":"4"},
+                                "product": para
+                                }
                             }
-                        }
-
-    if len(product_id) > n_max_return:
-        try:
-            assert all([id in real_id for id in product_id])
-            for i in range(len(para["products"])):
-                para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
-
-            return {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result":f"由于调用complete_task_and_directly_tell时product_id参数超出允许的最大商品数目:{n_max_return}个，所以只提取前十个商品给用户：{product_id}",
-                                "stage":"4"},
-                            "product": para
+            except:
+                return {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result":"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查",
+                                    "stage":"1"},
+                                "product": []
+                                }
                             }
-                        }
-        except:
-            return {
-                        "code": 200,
-                        "msg": "ok",
-                        "data":{
-                            "reasoning":{
-                                "role":"1",
-                                "result":"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查",
-                                "stage":"1"},
-                            "product": []
+
+        if len(product_id) > n_max_return:
+            try:
+                assert all([id in real_id for id in product_id])
+                for i in range(len(para["products"])):
+                    para["products"][i]['product_name'] = real_name[real_id.index(para["products"][i]['product_id'])] + size[real_id.index(para["products"][i]['product_id'])]
+
+                return {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result":f"由于调用complete_task_and_directly_tell时product_id参数超出允许的最大商品数目:{n_max_return}个，所以只提取前十个商品给用户：{product_id}",
+                                    "stage":"4"},
+                                "product": para
+                                }
                             }
-                        }
+            except:
+                return {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result":"注意，你所提供的部分商品id无法在数据库中找到，请仔细检查",
+                                    "stage":"1"},
+                                "product": []
+                                }
+                            }
 
-
+    else:
+        return {
+                            "code": 200,
+                            "msg": "ok",
+                            "data":{
+                                "reasoning":{
+                                    "role":"1",
+                                    "result":"",
+                                    "stage":"4"},
+                                "product": para
+                                }
+                            }
 
 
 async def complete_task_with_order(para: dict,context_path,wild=False,para_main=None):
-
+    
     assert "content" in para.keys()
     assert "question" in para.keys()
     assert "introduction" in para.keys()
+    assert "product_template" in para.keys()
     if len(para["question"]) != 0:
         assert isinstance(para["question"], list) and all(isinstance(q, str) for q in para["question"])
-
     #检查是否有方案为空
     if isinstance(para["content"], str):
         para["content"] = json.loads(para["content"])
@@ -1684,14 +1755,24 @@ async def complete_task_with_order(para: dict,context_path,wild=False,para_main=
     else:
         para["content"] = [item for item in para["content"] if len(item["product"])>0]
 
-
     meta_data = {"question":para["question"],"introduction":para["introduction"]}#这里的question是额外推测可能需要问的三个问题
+
     try:
         json_data = extract_json_simple(para['content'])
     except:
         json_data = para['content']
     
+    
+    # 转换json data中的csv格式为dict类型
+    product_template = para["product_template"] 
+    for index,plan in enumerate(json_data):
+        assert all([len(item) == len(product_template) for item in plan["product"]])
+        product_replace = [dict(zip(product_template, item)) for item in plan["product"]]
+        plan["product"] = product_replace
+
     assert validate_product_structure(json_data)
+
+
     #验证方案是否可以下单
     return await cali_product_dict(json_data,meta_data,context_path,wild,para_main)
 
@@ -1701,7 +1782,7 @@ async def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tup
     简化版本的检查函数，只返回bool和字符串
     按供货商汇总问题，避免重复显示
     """
-
+    
     from collections import defaultdict
     if CONFIG["simulation_data"]:
         product_data = pd.read_csv(CONFIG["database_path"])
@@ -1733,17 +1814,20 @@ async def check_consistency_of_product_name_and_id(plan_json: List[Dict]) -> Tup
         missing_products = []  # 不存在的商品
         other_issues = []  # 其他问题
         delect_index = []
-        for index, plan_row in plan_products.iterrows():
-            product_id = plan_row['product_id']
-            product_qty = plan_row['product_qty']
-            product_cost = plan_row['product_cost']
-            
-            # 查找商品信息
-            product_info = product_data[product_data['商品id'] == product_id]
+        try:
+            for index, plan_row in plan_products.iterrows():
+                product_id = plan_row['product_id']
+                product_qty = plan_row['product_qty']
+                product_cost = plan_row['product_cost']
+                
+                # 查找商品信息
+                product_info = product_data[product_data['商品id'] == product_id]
 
-            # 确保agent以为的商品确实是正确的商品
-            if len(set(product_info['商品名称'].tolist()[0]) & set(plan_row['product_name'])) == 0:
-                return False, f'在方案《{plan_name}》中，商品ID {plan_row["product_id"]} 实际对应的商品名称为{product_info["商品名称"].tolist()[0]}，并不对应我认为的商品名称{plan_row["product_name"]}，出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要修改为正确的商品ID！我需要重新到数据库中搜索{plan_row["product_name"]}商品的ID。'
+                # 确保agent以为的商品确实是正确的商品
+                if len(set(product_info['商品名称'].tolist()[0]) & set(plan_row['product_name'])) == 0:
+                    return False, f'在方案《{plan_name}》中，商品ID {plan_row["product_id"]} 实际对应的商品名称为{product_info["商品名称"].tolist()[0]}，并不对应我认为的商品名称{plan_row["product_name"]}，出现这种错误很可能是因为把商品的类别ID当成商品ID了，我需要修改为正确的商品ID！我需要重新到数据库中搜索{plan_row["product_name"]}商品的ID。'
+        except:
+            return False,'出现不存在的商品'
     return True,'通过商品名称一致性验证'
             
     

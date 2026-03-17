@@ -7,7 +7,7 @@ import asyncio
 async def safe_query(
     coro_func: Callable,  # 接收函数
     *args,
-    timeout: int = 10,
+    timeout: int = 2,
     max_retries: int = 5,
     **kwargs
 ) -> Any:
@@ -75,8 +75,9 @@ async def get_all_categories_text():
             
             output_lines.append(f'一级分类：{level1_name}')
             output_lines.append(f'一级分类({level1_name})下的二级分类：{"、".join(unique_cats)}\n')
-
-    return '\n'.join(output_lines)
+    output = '\n'.join(output_lines)
+    output += f"\n\n请注意，所有需要查看数据库分类的工具，其分类需要严格遵循以上提供的分类名称以及分类等级，不得随意编造不存在的类别！"
+    return output
 
 
 async def get_all_categories_list():

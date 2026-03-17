@@ -2,6 +2,7 @@
   "find_products_in_second_category": {"role":["货渠"]},
   "search_key_word_in_products": {"role":["货渠"]},
   "optimal_order_plan": {"role":["货渠"]},
-  "search_event": {"role":["货渠"]},
+  "web_search": {"role":["货渠"]},
+  "get_order_recorder": {"role":["货渠"]},
   "call_store_keeper" : {"role":["货渠"]}
 }
