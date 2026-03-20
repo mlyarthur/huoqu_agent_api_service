@@ -293,6 +293,8 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
     async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=15,longitude=longitude,latitude=latitude,salesman_id=salesman_id,session_id=session_id):
         yield result
     
+    # 保存长期历史
+    agent_hq._save_history()
     # 请求长短期记忆系统
     send_memory_extract_requessts(salesman_id,session_id)
 
@@ -374,47 +376,17 @@ async def main():
     # """主函数，自动遍历所有 yield"""
     # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
     
-    # ✅ 使用 async for 自动遍历所有 yield
-    stage_list = []
-    response_list = []
-    role_list = []
-    #1236019可以用来研究一下方案格式的问题
-    async for result in huoqu_generate_products_agent(
-        salesman_id="60",
-        session_id = "1",
-        keyword="帮我看下最近西湖大学附近有什么新闻，并根据这个新闻推荐一些可能受欢迎的商品",
-        longitude='117.227',
-        latitude='31.820'
-    #我订单中的商品来自哪个供货商，我需要进行核查"
-    ):  
-        result = eval(result)
-
-        # stage = result.get("stage", "未知阶段")
-        # role = result.get("role",None)#货涯和货渠
-        # response = result["result"]
-        # stage_list.append(stage)
-        # response_list.append(response)
-        # role_list.append(role)
-
-    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-
-
-
-
-
-    # print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
-    
     # # ✅ 使用 async for 自动遍历所有 yield
     # stage_list = []
     # response_list = []
     # role_list = []
     # #1236019可以用来研究一下方案格式的问题
     # async for result in huoqu_generate_products_agent(
-    #     salesman_id="191000225",
+    #     salesman_id="60",
     #     session_id = "1",
-    #     keyword="我需要两个方案，这两个方案中需要包含牛奶和碳酸饮料，每个方案中，每一种牛奶商品的采购预算不超过200，每个方案的总预算1000",
-    #     longitude='120.037000',
-    #     latitude='30.335000'
+    #     keyword="帮我看下最近西湖大学附近有什么新闻，并根据这个新闻推荐一些可能受欢迎的商品",
+    #     longitude='117.227',
+    #     latitude='31.820'
     # #我订单中的商品来自哪个供货商，我需要进行核查"
     # ):  
     #     result = eval(result)
@@ -427,6 +399,36 @@ async def main():
     #     # role_list.append(role)
 
     # print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+
+
+
+
+
+    print(f"=== 开始执行 Agent，时间: {datetime.now().strftime('%H:%M:%S')} ===")
+    
+    # ✅ 使用 async for 自动遍历所有 yield
+    stage_list = []
+    response_list = []
+    role_list = []
+    #1236019可以用来研究一下方案格式的问题
+    async for result in huoqu_generate_products_agent(
+        salesman_id="191000225",
+        session_id = "1",
+        keyword="我需要两个方案，这两个方案中需要包含牛奶和碳酸饮料，每个方案中，每一种牛奶商品的采购预算不超过200，每个方案的总预算1000",
+        longitude='120.037000',
+        latitude='30.335000'
+    #我订单中的商品来自哪个供货商，我需要进行核查"
+    ):  
+        result = eval(result)
+
+        # stage = result.get("stage", "未知阶段")
+        # role = result.get("role",None)#货涯和货渠
+        # response = result["result"]
+        # stage_list.append(stage)
+        # response_list.append(response)
+        # role_list.append(role)
+
+    print(f"\n=== Agent 执行完成，时间: {datetime.now().strftime('%H:%M:%S')} ===")
 
 
 

@@ -40,7 +40,7 @@ async def test_openai_connection():
             response = await client.chat.completions.create(
                 model=model,  # 可根据实际情况调整模型
                 messages=[
-                    {"role": "system", "content": "你是一个有用的助手。"},
+                    {"role": "system", "content": "你是一个有用的助手。","time":"1111"},
                     {"role": "user", "content": '你好'}
                 ],
                 max_tokens=10000,

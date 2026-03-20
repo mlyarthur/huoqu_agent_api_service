@@ -3,7 +3,6 @@ import json
 from service.logic.config.load_config import load_config
 from typing import List, Dict, Any, Optional, Tuple
 from openai import AsyncOpenAI
-from service.logic.pure_algo.prompts import SystemPrompts
 from utils.logger import logger
 from datetime import datetime
 import re

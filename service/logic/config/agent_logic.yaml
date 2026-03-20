@@ -1,19 +1,19 @@
 context_path: "service/logic/contexts"
 store_keeper_context_path: "/home/wangyuhang/project/b2b_bw_agent_2026.1.19.13.00/service/logic/contexts/store_keeper"
 
-simulation_data: false
+simulation_data: true
 database_path: "service/logic/config/synthetic_product_data_easy.csv"
 
 url_database_server: "10.18.155.32"
 url_database_port: 8006
 
 url_server: "http://localhost:8004/sse"
-memory_url: "http://localhost:8009"
+memory_url: "http://localhost:8010"
 base_url: "https://api.kuai.host/v1/"
 api_key: "sk-VUCFDm1RSwrv1MnyfyfEPB4EsLFo2ZBwRqsHCHTtX3OgJz3Q" 
 base_url_for_subagent: "https://api.kuai.host/v1/"
 api_key_for_subagent: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
-model: 'kimi-k2.5'
+model: 'gpt-4.1'
 model_for_memory_system: 'qwen3-14b'
 model_for_store_keeper: 'qwen3-14b'
 
