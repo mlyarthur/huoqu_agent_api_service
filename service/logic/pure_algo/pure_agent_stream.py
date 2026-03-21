@@ -72,6 +72,7 @@ class OpenAIAgent_HQ:
         
         # 历史记录存储[5](@ref)
         self.messages = []
+        self.messages_this_chat = []
         self.product_pool: List = []
         
         # 可用工具列表[1](@ref)
@@ -703,10 +704,12 @@ agent的回答：
             memories = send_memory_retrieve_requessts(salesman_id,session_id,longitude,latitude,user_input)
             self.memories = memories
             logger.info(f"意图识别阶段记忆提取成功:\n{memories}")
-            self.record_message({"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude})
-            
+
             # 初始化历史上下文
             self._init_history()
+
+            # 记录用户新问题
+            self.record_message({"role": "user", "content": user_input,"position":"query","tool_use":None,"tool_use_success":None,"longitude":longitude,"latitude":latitude})
             
             # 进行意图识别
             json_data = await self.intent_recognization(self.messages)
@@ -1003,6 +1006,7 @@ agent的回答：
             record['salesman_id'] = self.salesman_id
         
         self.messages.append(record)
+        self.messages_this_chat.append(record)
     
     def load_message(self):
         """
@@ -1014,9 +1018,10 @@ agent的回答：
         """
         将对话历史保存至数据库
         """
+        # 长期上下文增量式的保存
         if os.path.exists(self.history_longterm_path):
             longterm_history = safe_read_json(self.history_longterm_path)
-            longterm_history += self.messages
+            longterm_history += self.messages_this_chat # 只添加增量数据
         else:
             longterm_history = self.messages
         with open(self.history_longterm_path, 'w', encoding='utf-8') as f:
@@ -1025,6 +1030,67 @@ agent的回答：
             f.flush()
             os.fsync(f.fileno())
             portalocker.unlock(f)
+        
+        # 短期上下文的保存需要参考summary有没有发生变化
+        if os.path.exists(self.history_path):
+            history = safe_read_json(self.history_path)
+            summary_in_file = [item for item in history if item["position"] == "summary"]
+            if len(summary_in_file) == 0:
+                with open(self.history_path, 'w', encoding='utf-8') as f:
+                    portalocker.lock(f, portalocker.LOCK_EX)
+                    json.dump(self.messages, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                    portalocker.unlock(f)
+            else:
+                summary_in_messages = [item for item in self.messages if item["position"] == "summary"]
+                if len(summary_in_messages) == 0:# 意味着短期记忆被总结好了，但是目前内存中的上下文还是没有总结短期记忆的，此时加上短期记忆再保存
+                    self.messages = summary_in_file[0] + self.messages
+                    with open(self.history_path, 'w', encoding='utf-8') as f:
+                        portalocker.lock(f, portalocker.LOCK_EX)
+                        json.dump(self.messages, f, ensure_ascii=False, indent=2)
+                        f.flush()
+                        os.fsync(f.fileno())
+                        portalocker.unlock(f)
+                else:
+                    if summary_in_messages[0] != summary_in_file[0]:
+                        # 如果不一样，则使用file中的第一个summary替换message中的第一个summary，并保存
+                    
+                        # 1. 首先找到message中summary的位置
+                        for i, item in enumerate(self.messages):
+                            if item["position"] == "summary":
+                                summary_index = i
+                                break
+                        
+                        # 2. 用文件中的summary替换当前messages中的summary
+                        self.messages[summary_index] = summary_in_file[0]
+                        
+                        # 3. 保存更新后的messages
+                        with open(self.history_path, 'w', encoding='utf-8') as f:
+                            portalocker.lock(f, portalocker.LOCK_EX)
+                            json.dump(self.messages, f, ensure_ascii=False, indent=2)
+                            f.flush()
+                            os.fsync(f.fileno())
+                            portalocker.unlock(f)
+                        
+                        # 4. 可选：记录这个替换操作
+                        logger.info(f"已用文件中的summary替换内存中的summary")
+                    else:
+                        with open(self.history_path, 'w', encoding='utf-8') as f:
+                            portalocker.lock(f, portalocker.LOCK_EX)
+                            json.dump(self.messages, f, ensure_ascii=False, indent=2)
+                            f.flush()
+                            os.fsync(f.fileno())
+                            portalocker.unlock(f)
+
+
+        else:
+            with open(self.history_path, 'w', encoding='utf-8') as f:
+                portalocker.lock(f, portalocker.LOCK_EX)
+                json.dump(self.messages, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+                portalocker.unlock(f)
 
 
 
@@ -1035,7 +1101,7 @@ agent的回答：
         if os.path.exists(self.history_path):
             self.messages = safe_read_json(self.history_path)
             
-
+        
 
 
 class OpenAIAgent_HY:

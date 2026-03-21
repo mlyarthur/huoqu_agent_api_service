@@ -414,7 +414,7 @@ async def main():
     async for result in huoqu_generate_products_agent(
         salesman_id="191000225",
         session_id = "1",
-        keyword="我需要两个方案，这两个方案中需要包含牛奶和碳酸饮料，每个方案中，每一种牛奶商品的采购预算不超过200，每个方案的总预算1000",
+        keyword="形成三种方案给我",
         longitude='120.037000',
         latitude='30.335000'
     #我订单中的商品来自哪个供货商，我需要进行核查"
@@ -432,7 +432,7 @@ async def main():
 
 
 
-    #从预先准备的问题中序贯输入模型
+    # # 从预先准备的问题中序贯输入模型
     # import time
     # start_time = time.time()
     # from service.logic.test_examples import TEST_EXAMPLE as test_examples

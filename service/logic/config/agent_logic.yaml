@@ -38,8 +38,8 @@ api_key_for_txcloud: "sk-EYhmlZFEzUuQeRxxOQU45l3V0KwT0qMAXoSoNquGgsRS7gnD"
 # api_key: 276cf546-ca90-4314-83fb-850a2279e325
 # base_url: https://ark.cn-beijing.volces.com/api/v3
 
-k_nearest_of_short_memory: 3
-k_wait_for_summary_of_short_memory: 2
+k_nearest_of_short_memory: 4
+k_wait_for_summary_of_short_memory: 3
 
 k_for_long_memory_extract: 5
 n_loop_for_long_memory_extract: 3
