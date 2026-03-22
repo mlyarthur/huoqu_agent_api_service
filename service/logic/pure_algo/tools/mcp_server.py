@@ -10,10 +10,17 @@ from optimal_order_plan.scripts_csv_template import optimal_order_plan_scripts
 from call_store_keeper.script import call_store_keeper_scripts
 from web_search.get_deepseek_txcloud_news_scripts import search_news
 from get_order_recorder.scripts import get_order_information
+from read_sql.script import read_sql_script
+from utils.get_categories import get_second_categories_text_id_and_name
 import time
 import json
 import os
 import portalocker
+import asyncio
+
+# 先拿到二级分类的信息
+SECOND_CATEGORIES_INFO = asyncio.run(get_second_categories_text_id_and_name())
+
 
 # 创建 MCP 服务器实例
 mcp = FastMCP("ProductCatalog")
@@ -400,6 +407,59 @@ async def get_order_recorder(
         return f"查询出错: {str(e)}"
 
 
+# @mcp.tool(
+#     description=f'''【功能】通过sql语句查询数据库商品
+# 【调用时机】当需要按照客户需求查询数据库中的商品时，可以调用此工具
+# 【参数说明】
+# - sql_statement:str类型，直接用于sql数据库的查询语句。
+# 需要非常注意，你的sql语句一定要精准返回少量的商品（小于100个），不要大而广泛的返回商品
+# 【数据库结构说明】
+# 商品信息存储在wbz_product表中，你只能查看wzb_product表格，其余表格一律不准查询
+# wzb_product有以下字段，可以提供给你进行检索和筛选：
+# id：int类型，商品id
+# mer_id：int类型，商品所属的供应商的id
+# name：varchar类型，商品名称
+# category_id：int类型，商品的分类id，该id为商品的二级分类id
+# price：decimal类型，商品的价格
+# 【category_id的补充说明】
+# category_id和其对应的类别名称如下：
+# {SECOND_CATEGORIES_INFO}
+# 【需要你返回的关键字段】
+# 无论你的sql语句的筛选条件是什么，比如模糊匹配关键词和商品名称，请务必最终确保id（商品id）一定会返回，否则无法确认你想选择的商品是什么。
+# 【调用格式示例】
+# 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
+# 用户: 我需要可口可乐的碳酸饮料
+# 回答: <|tool_call_begin|>functions.read_sql:num<|tool_call_argument_begin|>{{"sql_statement": "SELECT 
+#     id,
+#     name
+# FROM wzb_product
+# WHERE category_id = 568
+#   AND name LIKE '%可口可乐%'
+# ORDER BY 
+#     CASE 
+#         WHEN name = '可口可乐' THEN 1
+#         WHEN name LIKE '可口可乐%' THEN 2
+#         WHEN name LIKE '%可口可乐%' THEN 3
+#         ELSE 4
+#     END,
+#     id
+# LIMIT 10;"}}<|tool_call_end|>
+# ''',
+# exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
+# )
+# async def read_sql(
+#     sql_statement: Annotated[
+#         str, 
+#         Field(default=None, description="sql语句")
+#     ] = None,
+#     para_main: Optional[dict] = None
+# ) -> str:
+    
+#     try:
+#         output = await read_sql_script(sql_statement)
+#         return output
+#     except Exception as e:
+#         return f"查询出错: {str(e)}"
 
 @mcp.tool(
     description='''【功能】向特定类别商品的商品管理员发出商品查询请求，该工具会将你的请求发送给特定分类的商品库管理员，并将管理员反馈的信息发送回你。

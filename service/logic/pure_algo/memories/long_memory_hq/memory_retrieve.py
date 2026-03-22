@@ -79,7 +79,7 @@ async def read_json_with_lock(file_path):
 
 
 async def retrieve_memory(salesman_id,latitude,longitude,query,embedder):
-    query_embeding = embedder.embed_text([query])
+    query_embeding = await embedder.async_embed_text([query])
     
     # 第一步，提取个人记忆
     num_selected = 3

@@ -80,6 +80,46 @@ async def get_all_categories_text():
     return output
 
 
+async def get_second_categories_text_id_and_name():
+    """
+    紧凑格式的分类信息
+    """
+    all_categories = await safe_query(get_all_category_orm)
+    
+    # 构建分类结构
+    level1_dict = {}
+    level2_dict = {}
+    
+    for item in all_categories:
+        if item['level'] == 1:
+            level1_dict[item['id']] = item['category_name']
+        elif item['level'] == 2:
+            parent_id = item.get('parent_id')
+            if parent_id not in level2_dict:
+                level2_dict[parent_id] = []
+            level2_dict[parent_id].append(f"{item['id']}（{item['category_name']}）")
+    
+    # 构建输出
+    output_lines = []
+    
+    for level1_id, level1_name in sorted(level1_dict.items(), key=lambda x: x[1]):
+        output_lines.append(f"一级分类名称：{level1_name}")
+        
+        second_cats = level2_dict.get(level1_id, [])
+        if second_cats:
+            # 对二级分类按名称排序
+            second_cats_sorted = sorted(second_cats, key=lambda x: x.split('（')[1].rstrip('）'))
+            output_lines.append(f"所属二级分类：{'、'.join(second_cats_sorted)}")
+        else:
+            output_lines.append("所属二级分类：无")
+        
+        output_lines.append("")  # 空行分隔
+    
+    return '\n'.join(output_lines)
+
+
+
+
 async def get_all_categories_list():
     # 此函数返回的结果不应该为空
     all_categories = await safe_query(get_all_category_orm)
@@ -95,12 +135,14 @@ async def get_all_categories_list():
 
 async def main():
 
-    categories_text = await get_all_categories_text()
-    print(categories_text)
+    # categories_text = await get_all_categories_text()
+    # print(categories_text)
 
-    categories_list = await get_all_categories_list()
-    print(categories_list)
+    # categories_list = await get_all_categories_list()
+    # print(categories_list)
 
+    second_categories_text = await get_second_categories_text_id_and_name()
+    print(second_categories_text)
 
 if __name__ == "__main__":
     import asyncio

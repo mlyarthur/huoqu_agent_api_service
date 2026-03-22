@@ -18,6 +18,14 @@ CONFIG = load_config()
 embedder = TextEmbedder(model_path=CONFIG["embeding_model_path"])
 app = FastAPI(title="记忆提取服务", version="1.0.0")
 
+# 按 salesman_id 的 asyncio.Lock，保证同一用户的长期记忆提取任务串行执行
+_salesman_locks = {}
+
+def _get_salesman_lock(salesman_id: str) -> asyncio.Lock:
+    if salesman_id not in _salesman_locks:
+        _salesman_locks[salesman_id] = asyncio.Lock()
+    return _salesman_locks[salesman_id]
+
 class ExtractRequest(BaseModel):
     salesman_id: str
     session_id: str
@@ -135,18 +143,19 @@ async def execute_memory_extract(salesman_id: str, session_id: str,memory_type: 
     """执行记忆提取的核心逻辑"""
     if memory_type == "long_memory_for_salesman":
 
-        try:
-            logger.info(f"开始执行长期记忆提取任务: {task_id}")
-            
-            # 调用你现有的memory_extract函数
-            await long_memory_extract(salesman_id, session_id,embedder)
-            
-            task_status[task_id] = "completed"
-            logger.info(f"长期记忆提取任务完成: {task_id}")
-            
-        except Exception as e:
-            task_status[task_id] = f"failed: {str(e)}"
-            logger.error(f"长期记忆提取任务失败 {task_id}: {str(e)}")
+        async with _get_salesman_lock(salesman_id):
+            try:
+                logger.info(f"开始执行长期记忆提取任务: {task_id}")
+
+                # 调用你现有的memory_extract函数
+                await long_memory_extract(salesman_id, session_id,embedder)
+
+                task_status[task_id] = "completed"
+                logger.info(f"长期记忆提取任务完成: {task_id}")
+
+            except Exception as e:
+                task_status[task_id] = f"failed: {str(e)}"
+                logger.error(f"长期记忆提取任务失败 {task_id}: {str(e)}")
     
     if memory_type == "short_memory_for_salesman":
         try:

@@ -17,6 +17,14 @@ CONFIG = load_config()
 
 #embedder = TextEmbedder(model_path=CONFIG["embeding_model_path"])
 
+_positional_memory_lock = None
+
+def _get_positional_memory_lock():
+    global _positional_memory_lock
+    if _positional_memory_lock is None:
+        _positional_memory_lock = asyncio.Lock()
+    return _positional_memory_lock
+
 
 async def _call_openai_api(messages: List[Dict[str, str]]) -> str:
     """
@@ -497,7 +505,7 @@ async def extract_personal_memory_not_related_to_position(memory,salesman_id,ses
             personal_memories  = []
 
         if len(personal_memories) == 0:
-            embeding_new_memory_np = embedder.embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
+            embeding_new_memory_np = await embedder.async_embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
             embeding_new_memory_list = embeding_new_memory_np.tolist()
             #先整理成约定的格式
             date_time_now = datetime.now()
@@ -514,7 +522,7 @@ async def extract_personal_memory_not_related_to_position(memory,salesman_id,ses
                 json.dump(new_personal_memories, f, ensure_ascii=False, indent=2)
         
         else:#进行多轮的记忆对比和替换
-            embeding_new_memory_np = embedder.embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
+            embeding_new_memory_np = await embedder.async_embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
             embeding_old_memory_np = np.asarray([item["embeding"] for item in personal_memories])
             sim_matrix = batch_cosine_similarity(embeding_new_memory_np,embeding_old_memory_np)
 
@@ -589,7 +597,7 @@ async def extract_personal_memory_not_related_to_position(memory,salesman_id,ses
                                     personal_memories[old_memories_ids[id]]['update_time'] = date_time_now.strftime("%Y-%m-%d %H:%M:%S")
                                 
                                 # 对更新后的老记忆重新计算embeding
-                                embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
+                                embeding_old_memory_np = await embedder.async_embed_text([item["content"] for item in personal_memories])
                                 logger.info(f'成功重写记忆ID: {old_memories_ids}')
                                 break
 
@@ -614,8 +622,8 @@ async def extract_personal_memory_not_related_to_position(memory,salesman_id,ses
                                 personal_memories[old_memory_id]['update_time'] = date_time_now.strftime("%Y-%m-%d %H:%M:%S")
                                 
                                 # 重新计算嵌入向量
-                                embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
-                                
+                                embeding_old_memory_np = await embedder.async_embed_text([item["content"] for item in personal_memories])
+
                                 logger.info(f'成功替换记忆ID: {old_memory_id}')
                                 break
 
@@ -645,8 +653,8 @@ async def extract_personal_memory_not_related_to_position(memory,salesman_id,ses
                                     del personal_memories[memory_id]  # 使用del语句删除指定索引的元素[1,2](@ref)
                                 
                                 # 重新计算嵌入向量
-                                embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
-                                
+                                embeding_old_memory_np = await embedder.async_embed_text([item["content"] for item in personal_memories])
+
                                 logger.info(f'成功删除记忆ID: {old_memories_ids}')
                                 break
 
@@ -671,7 +679,7 @@ async def extract_personal_memory_not_related_to_position(memory,salesman_id,ses
                             personal_memories.append(new_memory)
                             
                             # 重新计算所有记忆的嵌入向量
-                            embeding_old_memory_np = embedder.embed_text([item["content"] for item in personal_memories])
+                            embeding_old_memory_np = await embedder.async_embed_text([item["content"] for item in personal_memories])
                             
                             # 更新嵌入向量到记忆对象
                             for idx, memory_item in enumerate(personal_memories):
@@ -694,7 +702,7 @@ async def extract_personal_memory_related_to_position(memory,salesman_id,session
     if len(memory["personal_memory_related_to_position"]) > 0:
         #先整理成约定的格式
         date_time_now = datetime.now()
-        embeding_new_memory_np = embedder.embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
+        embeding_new_memory_np = await embedder.async_embed_text([item["memory"] for item in memory["personal_memory_not_related_to_position"]])
         new_personal_memories = [{"salesman_id":salesman_id,
                                 "shop_id":None,
                                 "session_id":session_id,
@@ -726,7 +734,7 @@ async def extract_personal_memory_related_to_position(memory,salesman_id,session
 async def extract_positional_memory(memory,salesman_id,session_id,embedder):
     if len(memory["positional_memory"]) > 0:
         #先整理成约定的格式
-        embeding_new_memory_np = embedder.embed_text([item["memory"] for item in memory["positional_memory"]])
+        embeding_new_memory_np = await embedder.async_embed_text([item["memory"] for item in memory["positional_memory"]])
         date_time_now = datetime.now()
         new_position_memories = [{"salesman_id":salesman_id,
                                 "shop_id":None,
@@ -743,15 +751,27 @@ async def extract_positional_memory(memory,salesman_id,session_id,embedder):
                                 "source_chat_id":memory["positional_memory"][i]["source_id"],
                                 "embeding":embeding_new_memory_np[i].tolist()} for i in range(len(memory["positional_memory"]))]
         position_memory_path = CONFIG['positional_memory_path'] + 'positional_memory.json'
-        if os.path.exists(position_memory_path):
-            with open(position_memory_path, 'r', encoding='utf-8') as f:
-                position_memories = json.load(f)
-        else:
-            position_memories  = []
-        
-        position_memories += new_position_memories
-        with open(position_memory_path, 'w', encoding='utf-8') as f:
-            json.dump(position_memories, f, ensure_ascii=False, indent=2)
+        async with _get_positional_memory_lock():
+            if os.path.exists(position_memory_path):
+                with open(position_memory_path, 'r+', encoding='utf-8') as f:
+                    portalocker.lock(f, portalocker.LOCK_EX)
+                    try:
+                        position_memories = json.load(f)
+                        position_memories += new_position_memories
+                        f.seek(0)
+                        f.truncate()
+                        json.dump(position_memories, f, ensure_ascii=False, indent=2)
+                        f.flush()
+                    finally:
+                        portalocker.unlock(f)
+            else:
+                with open(position_memory_path, 'w', encoding='utf-8') as f:
+                    portalocker.lock(f, portalocker.LOCK_EX)
+                    try:
+                        json.dump(new_position_memories, f, ensure_ascii=False, indent=2)
+                        f.flush()
+                    finally:
+                        portalocker.unlock(f)
     else:
         logger.info('无地理位置记忆被提取出')
 

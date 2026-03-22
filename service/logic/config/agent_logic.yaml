@@ -1,7 +1,7 @@
 context_path: "service/logic/contexts"
 store_keeper_context_path: "/home/wangyuhang/project/b2b_bw_agent_2026.1.19.13.00/service/logic/contexts/store_keeper"
 
-simulation_data: true
+simulation_data: false
 database_path: "service/logic/config/synthetic_product_data_easy.csv"
 
 url_database_server: "10.18.155.32"
