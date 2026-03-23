@@ -1,5 +1,6 @@
 import asyncio
 from db.async_db_operations import get_recent_orders_of_salesman,get_recent_orders_detail_of_salesman
+from db.database_async import async_engine
 from utils.logger import logger
 from typing import Callable, Any, Optional
 import pandas as pd
@@ -240,18 +241,23 @@ async def get_order_information(days_limit:int,keyword:str,para_main:dict):
             merge_order = order_detail.merge(order_information, on='order_no', how='left', suffixes=('', '_info'))
             if keyword == "" or keyword is None:
                 order_description = generate_order_summary(merge_order)
+                await async_engine.dispose()
                 return order_description
             else:
                 merge_order = fuzzy_search_orders(merge_order, keyword, threshold=30, score_column='match_score')
                 if len(merge_order) > 0:
                     order_description = generate_order_summary(merge_order)
+                    await async_engine.dispose()
                     return order_description
                 else:
+                    await async_engine.dispose()
                     return "没有找到匹配关键词的订单"
 
         else:
+            await async_engine.dispose()
             return "未发现订单"
     else:
+        await async_engine.dispose()
         return "未发现订单"
 
 

@@ -1,7 +1,14 @@
 import pandas as pd
 from service.logic.config.load_config import load_config
 from service.logic.pure_algo.utils.get_categories import get_all_categories_text
+from db.database_async import async_engine
 import asyncio
+
+
+async def _get_categories_and_dispose():
+    result = await get_all_categories_text()
+    await async_engine.dispose()
+    return result
 CONFIG = load_config()
 
 
@@ -32,7 +39,7 @@ try:
             all_category_result_string += f"一级分类({first_cat})下的二级分类：{second_cat_str}\n\n"
             all_category_result_string += f"请注意，所有需要查看数据库分类的工具，其分类需要严格遵循以上提供的分类名称以及分类等级，不得随意编造不存在的类别！"
     if not CONFIG["simulation_data"]:
-        all_category_result_string = asyncio.run(get_all_categories_text())
+        all_category_result_string = asyncio.run(_get_categories_and_dispose())
         if not all_category_result_string:
             all_category_result_string = "商品分类信息提取错误"
 except:
@@ -96,6 +103,7 @@ SYSTEM_PROMPT_OF_INTENT_RECOGNIZATION = '''你是由物智波公司开发的货�
 1. 注意！对于购物方案相关的问题，一定要询问用户，让其至少给出需求的商品类型、预算以及受众人群。如果历史对话中显示用户已经在近期给出此类信息了，并且和上一个问题之间有连续性，则不要重复询问了！
 2. 记忆不代表用户需求，你可以结合记忆直接回答用户的问题，但是需要用户明确需求后再调用商城数据库进行查询。
 3. 你的任务是进行意图识别，你可能会看见历史信息中存在很多工具调用的格式，但是那些和你的任务无关，你调用那些历史中存在的工具会发生错误，需要严格按照本系统提示词中规定的格式进行输出！
+4. 如果用户询问之前的方案的内容或者询问有几个方案，用户询问的这个方案是指之前形成的订单的购买或者采购方案，不是指你你本次任务中的意图识别的两个方案（直接回答和探索数据库）
 
 特殊情况：
 用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案2组织回答。
@@ -157,6 +165,7 @@ SYSTEM_PROMPT_OF_INTENT_RECOGNIZATION_OLD_PLACE = '''你是由物智波公司开
 1. 注意！对于购物方案相关的问题，一定要询问用户，让其至少给出需求的商品类型、预算。如果历史对话中显示用户已经在近期给出此类信息了，并且和上一个问题之间有连续性，则不要重复询问了！
 2. 记忆不代表用户需求，你可以结合记忆直接回答用户的问题，但是需要用户明确需求后再调用商城数据库进行查询。
 3. 你的任务是进行意图识别，你可能会看见历史信息中存在很多工具调用的格式，但是那些和你的任务无关，你调用那些历史中存在的工具会发生错误，需要严格按照本系统提示词中规定的格式进行输出！
+4. 如果用户询问之前的方案的内容或者询问有几个方案，用户询问的这个方案是指之前形成的订单的购买或者采购方案，不是指你你本次任务中的意图识别的两个方案（直接回答和探索数据库）
 
 特殊情况：
 用户一开始尝试询问隐私信息或者询问违规信息被拒绝，但后面又回归正常，开始询问正常的购物问题，则选用此方案2组织回答。
@@ -347,7 +356,8 @@ SYSTEM_PROMPT_INTERVAL_WHEN_TOOL_USED =  ''''''
 
 SYSTEM_PROMPT_INTERVAL_WHEN_TOOL_NOT_USED = '''检测到你并未调用任何工具，请确认，如果需要调用工具和用户沟通或者调用工具检索数据库，接下来你需要显式的利用定义的格式将工具打印到回答中。工具调用格式请参看系统提示词。'''
 
-SYSTEM_PROMPT_CALI_INFORMATION_NOT_WILD = = '''接下来需要使用方案优化工具optimal_order_plan生成优化的方案，而不是自己直接尝试给方案。'''
+SYSTEM_PROMPT_CALI_INFORMATION_NOT_WILD = '''接下来需要使用方案优化工具optimal_order_plan生成优化的方案，而不是自己直接尝试给方案。'''
+
 # SYSTEM_PROMPT_CALI_INFORMATION_NOT_WILD = '''核心原则
 
 #     预算优先：严禁超预算，宁可删商品也不超支

@@ -11,7 +11,7 @@ from call_store_keeper.script import call_store_keeper_scripts
 from web_search.get_deepseek_txcloud_news_scripts import search_news
 from get_order_recorder.scripts import get_order_information
 from read_sql.script import read_sql_script
-from utils.get_categories import get_second_categories_text_id_and_name
+from service.logic.pure_algo.utils.get_categories import get_second_categories_text_id_and_name
 import time
 import json
 import os

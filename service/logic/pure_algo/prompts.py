@@ -1,7 +1,14 @@
 import pandas as pd
 from service.logic.config.load_config import load_config
 from service.logic.pure_algo.utils.get_categories import get_all_categories_text
+from db.database_async import async_engine
 import asyncio
+
+
+async def _get_categories_and_dispose():
+    result = await get_all_categories_text()
+    await async_engine.dispose()
+    return result
 CONFIG = load_config()
 
 
@@ -32,7 +39,7 @@ try:
             all_category_result_string += f"一级分类({first_cat})下的二级分类：{second_cat_str}\n\n"
             all_category_result_string += f"请注意，所有需要查看数据库分类的工具，其分类需要严格遵循以上提供的分类名称以及分类等级，不得随意编造不存在的类别！"
     if not CONFIG["simulation_data"]:
-        all_category_result_string = asyncio.run(get_all_categories_text())
+        all_category_result_string = asyncio.run(_get_categories_and_dispose())
         if not all_category_result_string:
             all_category_result_string = "商品分类信息提取错误"
 except:

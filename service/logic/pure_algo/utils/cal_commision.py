@@ -66,8 +66,8 @@ async def calculate_commission(
         "data": None
     }
 def main():
-    products_id = ["197","198","199"]
-    salesman_id = "127"
+    products_id = ["847","796"]
+    salesman_id = "145"
     salesman_longitude = "116.397128"
     salesman_latitude = "39.916527"
 

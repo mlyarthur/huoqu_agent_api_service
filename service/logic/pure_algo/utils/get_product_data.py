@@ -1,4 +1,5 @@
 from db.async_db_operations import get_all_category_orm, get_products_data_orm, get_all_brand_orm, get_supplier_of_salesman_orm, get_supplier_third_party_shipping_amount_orm
+from db.database_async import async_engine
 from service.logic.pure_algo.utils.cal_commision import calculate_commission
 from service.logic.pure_algo.utils.search_keyword_from_database import search_keyword_from_database
 from service.logic.pure_algo.utils.categroy_search_from_database import category_search_from_database
@@ -58,7 +59,24 @@ async def safe_query(
     return []  # 理论上不会执行到这里
 
 async def get_product_data_use_ids_comprehensive(ids:list, para_main:dict):
-    
+    """
+    根据商品ID列表查询完整商品信息（不含佣金）。
+
+    并发查询全量分类、品牌、供应商起送货值及指定商品数据，合并后返回包含
+    商品基础信息、规格、进价、分类、供货商起送货值、起送件数、库存的 DataFrame。
+    若调用方为业务员（para_main["type"] == "salesperson"），其一方供应商的起送货值置为 0。
+
+    Args:
+        ids: 商品ID列表
+        para_main: 调用方信息，包含 salesman_id、type 等字段
+
+    Returns:
+        pd.DataFrame，列：商品id、商品名称、品牌、规格、进价、二级分类、
+                         供货商ID、供货商最小发货货值、起送件数、库存
+
+    Raises:
+        DatabaseNetworkError: 网络超时或商品ID不存在时抛出
+    """
     all_categories, all_brands, minimum_order_supplier, product_data = await asyncio.gather(
           safe_query(get_all_category_orm),
           safe_query(get_all_brand_orm),
@@ -125,13 +143,33 @@ async def get_product_data_use_ids_comprehensive(ids:list, para_main:dict):
     product_data["起送件数"] = product_data["minimum_order"]
     product_data["库存"] = product_data["stock"]
 
-    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类", 
+    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类",
                                  "供货商ID", "供货商最小发货货值", "起送件数", "库存"]]
 
+    await async_engine.dispose()
     return product_data
 
 async def get_product_data_use_category_comprehensive(category_level:str,category:str,para_main:dict):
+    """
+    根据商品分类查询完整商品信息（不含佣金）。
 
+    先将分类名转换为分类ID，再通过分类搜索接口获取该分类下的商品列表，
+    并发查询品牌、供应商起送货值后合并，返回含商品基础信息的 DataFrame。
+    若调用方为业务员，其一方供应商的起送货值置为 0。
+    最终结果按分类接口返回的排序保留（以 category_data 为主表做 left join）。
+
+    Args:
+        category_level: 分类层级，"1" 表示一级分类，"2" 表示二级分类，空值表示不限分类
+        category: 分类名称，与 category_level 对应；为空时不限分类
+        para_main: 调用方信息，包含 salesman_id、longitude、latitude、type 等字段
+
+    Returns:
+        pd.DataFrame，列：商品id、商品名称、品牌、规格、进价、二级分类、
+                         供货商ID、供货商最小发货货值、起送件数、库存
+
+    Raises:
+        DatabaseNetworkError: 网络超时、分类下无商品或数据库异常时抛出
+    """
     all_categories,all_brands,minimum_order_supplier = await asyncio.gather(
           safe_query(get_all_category_orm),
           safe_query(get_all_brand_orm),
@@ -231,13 +269,31 @@ async def get_product_data_use_category_comprehensive(category_level:str,categor
     product_data["起送件数"] = product_data["minimum_order"]
     product_data["库存"] = product_data["stock"]
 
-    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类", 
+    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类",
                                  "供货商ID", "供货商最小发货货值", "起送件数", "库存"]]
 
+    await async_engine.dispose()
     return product_data
 
 
 async def get_product_data_use_ids_comprehensive_with_commision(ids:list, para_main:dict):
+    """
+    根据商品ID列表查询完整商品信息，包含佣金数据。
+
+    在 get_product_data_use_ids_comprehensive 的基础上，额外并发请求佣金接口
+    （calculate_commission），将用户佣金与平台佣金合并进结果。
+
+    Args:
+        ids: 商品ID列表
+        para_main: 调用方信息，包含 salesman_id、longitude、latitude、type 等字段
+
+    Returns:
+        pd.DataFrame，列：商品id、商品名称、品牌、规格、进价、二级分类、
+                         供货商ID、供货商最小发货货值、起送件数、库存、用户佣金、平台佣金
+
+    Raises:
+        DatabaseNetworkError: 网络超时、商品ID不存在或佣金接口异常时抛出
+    """
     all_categories,all_brands,minimum_order_supplier,product_data,commission_data = await asyncio.gather(
           safe_query(get_all_category_orm),
           safe_query(get_all_brand_orm),
@@ -334,14 +390,33 @@ async def get_product_data_use_ids_comprehensive_with_commision(ids:list, para_m
     product_data["用户佣金"] = product_data["commission"]
     product_data["平台佣金"] = product_data["platform_commission"]
 
-    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类", 
-                                 "供货商ID", "供货商最小发货货值", "起送件数", "库存", 
+    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类",
+                                 "供货商ID", "供货商最小发货货值", "起送件数", "库存",
                                  "用户佣金", "平台佣金"]]
 
+    await async_engine.dispose()
     return product_data
 
 async def get_product_data_use_keyword_comprehensive_with_commission(keyword:str, para_main:dict):
+    """
+    根据关键词搜索商品，并返回含佣金的完整商品信息。
 
+    先通过关键词搜索接口（search_keyword_from_database）获取匹配商品列表，
+    再并发查询分类、品牌、供应商起送货值，最后查询商品详情与佣金数据并合并。
+    结果保留关键词搜索接口返回的排序。
+
+    Args:
+        keyword: 搜索关键词
+        para_main: 调用方信息，包含 salesman_id、longitude、latitude、type 等字段
+
+    Returns:
+        pd.DataFrame，列：商品id、商品名称、品牌、规格、进价、二级分类、
+                         供货商ID、供货商最小发货货值、起送件数、库存、用户佣金、平台佣金
+
+    Raises:
+        DatabaseNetworkError: 网络超时或接口异常时抛出
+        ValueError: 关键词未匹配到任何商品时抛出
+    """
     all_categories,all_brands,minimum_order_supplier,product_data_keyword = await asyncio.gather(
           safe_query(get_all_category_orm),
           safe_query(get_all_brand_orm),
@@ -424,15 +499,30 @@ async def get_product_data_use_keyword_comprehensive_with_commission(keyword:str
     product_data["用户佣金"] = product_data["commission"]
     product_data["平台佣金"] = product_data["platform_commission"]
 
-    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类", 
-                                 "供货商ID", "供货商最小发货货值", "起送件数", "库存", 
+    product_data = product_data[["商品id", "商品名称", "品牌", "规格", "进价", "二级分类",
+                                 "供货商ID", "供货商最小发货货值", "起送件数", "库存",
                                  "用户佣金", "平台佣金"]]
 
+    await async_engine.dispose()
     return product_data
 
 
 
 async def get_product_data_use_ids_rough(ids:list):
+    """
+    根据商品ID列表查询精简商品信息（不含品牌、起送货值、库存、佣金）。
+
+    仅查询分类和商品基础数据，适用于只需要商品名称、规格、进价和供货商ID的轻量场景。
+
+    Args:
+        ids: 商品ID列表
+
+    Returns:
+        pd.DataFrame，列：商品id、商品名称、规格、进价、供货商ID
+
+    Raises:
+        DatabaseNetworkError: 网络超时或商品ID不存在时抛出
+    """
     all_categories,product_data = await asyncio.gather(
           safe_query(get_all_category_orm),
           safe_query(get_products_data_orm, ids),
@@ -464,24 +554,25 @@ async def get_product_data_use_ids_rough(ids:list):
     product_data["供货商ID"] = product_data["supplier_id"]
     
     product_data = product_data[["商品id", "商品名称", "规格", "进价", "供货商ID"]]
-    
+
+    await async_engine.dispose()
     return product_data
 
 async def main():
     try:
-        para_main = {"salesman_id":"127",
+        para_main = {"salesman_id":"145",
                     "session_id":"1",
                     "longitude":"117.227",
                     "latitude":"31.820",
                     "type":"salesperson"}
 
         print("================1=================")
-        product_data = await get_product_data_use_ids_comprehensive([197,198,199],para_main)
+        product_data = await get_product_data_use_ids_comprehensive([847,796],para_main)
         print(product_data)
         print("================1=================")
 
         print("================2=================")
-        product_data = await get_product_data_use_ids_comprehensive_with_commision([197,198,199],para_main)
+        product_data = await get_product_data_use_ids_comprehensive_with_commision([847,796],para_main)
         print(product_data)
         print("================2=================")
 
@@ -491,7 +582,7 @@ async def main():
         print("================3=================")
 
         print("================4=================")
-        product_data = await get_product_data_use_ids_rough([197,198,199])
+        product_data = await get_product_data_use_ids_rough([847,796])
         print(product_data)
         print("================4=================")
 

@@ -4,8 +4,8 @@ store_keeper_context_path: "/home/wangyuhang/project/b2b_bw_agent_2026.1.19.13.0
 simulation_data: false
 database_path: "service/logic/config/synthetic_product_data_easy.csv"
 
-url_database_server: "10.18.155.32"
-url_database_port: 8006
+url_database_server: "matterwaveintelligence.com"
+url_database_port: 12345
 
 url_server: "http://localhost:8004/sse"
 memory_url: "http://localhost:8010"

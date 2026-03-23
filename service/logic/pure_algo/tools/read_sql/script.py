@@ -60,8 +60,8 @@ async def read_sql_script(sql_code):
     db_config = {
         'host': os.getenv("DB_HOST"),
         'port': int(os.getenv("DB_PORT")),
-        'user': os.getenv("DB_USER"),
-        'password': os.getenv("DB_PASSWORD"),  # 请替换为实际密码
+        'user': os.getenv("DB_USER_READ_PRODUCT_ONLY"),
+        'password': os.getenv("DB_PASSWORD_READ_PRODUCT_ONLY"),  # 请替换为实际密码
         'database': os.getenv("DB_DATABASE"),
         'charset': os.getenv("DB_CHARSET")
     }

@@ -24,8 +24,7 @@ async def search_keyword_from_database(
     Returns:
         关键词推荐结果
     """
-    url = f"http://{CONFIG['url_database_server']}:{CONFIG['url_database_port']}/algo/product_sort_by_keyword"
-    
+    url = f"http://{CONFIG['url_database_server']}:{CONFIG['url_database_port']}/algo/product_sort_by_keyword_single"
     payload = {
       "keyword": keyword,                  # 搜索关键词（可选）
       "salesman_id": salesman_id,      # 业务员ID（可选）
@@ -66,8 +65,8 @@ async def search_keyword_from_database(
         }
 
 def main():
-    keyword = ""
-    salesman_id = "127"
+    keyword = "可乐"
+    salesman_id = "145"
     salesman_longitude = "116.397128"
     salesman_latitude = "39.916527"
 

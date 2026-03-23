@@ -16,7 +16,7 @@ async def category_search_from_database(
     """
     异步分类搜索（简化重试版）
     """
-    url = f"http://{CONFIG['url_database_server']}:{CONFIG['url_database_port']}/algo/product_sort_by_category"
+    url = f"http://{CONFIG['url_database_server']}:{CONFIG['url_database_port']}/algo/product_sort_by_category_single"
     
     payload = {
         "good_first_category_id": str(good_first_category_id) if good_first_category_id is not None else None,
@@ -72,8 +72,8 @@ async def category_search_from_database(
     }
 def main():
     good_first_category_id = ""
-    good_second_category_id ="568"
-    salesman_id = "127"
+    good_second_category_id ="20"
+    salesman_id = "145"
     salesman_longitude = "116.397128"
     salesman_latitude = "39.916527"
 
