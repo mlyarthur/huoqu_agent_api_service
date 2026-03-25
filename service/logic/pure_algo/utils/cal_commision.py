@@ -24,7 +24,7 @@ async def calculate_commission(
         "salesman_longitude": salesman_longitude,
         "salesman_latitude": salesman_latitude
     }
-    
+
     for attempt in range(max_retries):
         try:
             timeout_config = aiohttp.ClientTimeout(total=timeout)
@@ -66,7 +66,7 @@ async def calculate_commission(
         "data": None
     }
 def main():
-    products_id = ["847","796"]
+    products_id = ["316","317","318"]
     salesman_id = "145"
     salesman_longitude = "116.397128"
     salesman_latitude = "39.916527"

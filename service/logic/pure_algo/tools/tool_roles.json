@@ -4,5 +4,6 @@
   "optimal_order_plan": {"role":["货渠"]},
   "web_search": {"role":["货渠"]},
   "get_order_recorder": {"role":["货渠"]},
-  "call_store_keeper" : {"role":["货渠"]}
+  "call_store_keeper" : {"role":["货渠"]},
+  "read_sql" : {"role":["货渠"]}
 }

@@ -1,7 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta
-from typing import Optional, List, Dict, Any
-
+from typing import Optional, List, Dict, Any, Union
 from sqlalchemy import update, text
 from sqlalchemy.ext.asyncio import AsyncSession
 # 初始化数据库（首次运行时调用）
@@ -310,6 +309,8 @@ async def get_all_category_orm() -> List[int]:
         )
         supplier_id_list = [dict(row) for row in result.mappings()]
         return supplier_id_list
+
+
 
 
 # 14 获取所有聚类分类ID（cluster_num）
@@ -689,11 +690,121 @@ async def get_recent_orders_detail_of_salesman(
     else:
         async with AsyncSessionLocal() as session:
             return await _execute_query(session)
-        
+
+# 24.1 获取业务员信息
+async def get_salesman_info_orm(salesman_id):
+    async with AsyncSessionLocal() as db:
+        try:
+            raw_sql = text("""
+                               SELECT 
+                                id as salesman_id,
+                                real_name as salesman_name,
+                                phone as salesman_phone,
+                                province as province,
+                                city as city,
+                                district as distract
+                            FROM wzb_user
+                            WHERE 
+                                id = :salesman_id_value
+                        """)
+            result = await db.execute(
+                raw_sql,
+                {
+                    "salesman_id_value": salesman_id
+                }
+            )
+            result_data = [dict(row) for row in result.mappings()]
+            return result_data
+        except Exception as e:
+            logger.error(f"查询业务员信息失败：{str(e)}")
+            return []
+
+# 24.2 将获取的业务员信息的地理位置拼接起来
+async def get_salesman_region_orm(salesman_id):
+    # get_salesman_info_orm
+    target_region_json = []
+    salesman_info = await get_salesman_info_orm(salesman_id)
+    # salesman_info 中的province city distract 只要不是空就将其拼接成一个list
+    if salesman_info[0]['province'] != '':
+        target_region_json.append(salesman_info[0]['province'])
+    if salesman_info[0]['city'] != '':
+        target_region_json.append(salesman_info[0]['city'])
+    if salesman_info[0]['distract'] != '':
+        target_region_json.append(salesman_info[0]['distract'])
+    return target_region_json
+
+
+# 25 获取指定商品过去指定天数的销量以及金额
+async def get_product_sale_data_orm(
+    product_ids: Optional[Union[List[int], int]] = None,
+    day_num: int = 7
+):
+    """
+    获取指定商品过去指定天数的销量以及金额
+    
+    Parameters:
+    -----------
+    product_ids : Optional[Union[List[int], int]]
+        商品ID列表或单个商品ID，如果为None则获取所有商品
+    day_num : int
+        查询过去多少天的数据，默认为7天
+    
+    Returns:
+    --------
+    List[Dict]: 包含商品销售数据的字典列表
+    """
+    days_ago = datetime.now() - timedelta(days=day_num)
+    
+    async with AsyncSessionLocal() as db:
+        try:
+            # 基础SQL
+            sql_template = """
+                SELECT
+                    product_id,
+                    SUM(pay_num) AS total_quantity,
+                    SUM(pay_price) AS total_amount
+                FROM wzb_order_detail
+                WHERE create_time > :today_value
+                {product_filter}
+                GROUP BY product_id
+            """
+            
+            # 构建查询参数
+            params = {"today_value": days_ago.date()}
+            
+            # 根据是否传入product_ids构建不同的查询条件
+            if product_ids is None:
+                # 获取所有商品
+                sql = sql_template.format(product_filter="")
+            else:
+                # 处理单个ID或多个ID
+                if isinstance(product_ids, int):
+                    product_ids = [product_ids]
+                
+                # 构建IN条件
+                placeholders = ", ".join([f":product_id_{i}" for i in range(len(product_ids))])
+                product_filter = f"AND product_id IN ({placeholders})"
+                
+                # 添加商品ID参数
+                for i, pid in enumerate(product_ids):
+                    params[f"product_id_{i}"] = pid
+                
+                sql = sql_template.format(product_filter=product_filter)
+            
+            raw_sql = text(sql)
+            
+            result = await db.execute(raw_sql, params)
+            product_sale_record = [dict(row) for row in result.mappings()]
+            return product_sale_record
+
+        except Exception as e:
+            logger.error(f"get_product_sale_data_orm error: {str(e)}")
+            return []
+
 ##########################################################################################################
 
 # 计算佣金专用的函数
-# 1 传入一个商品id的列表获取对应的商品信息
+# 1.1 传入一个商品id的列表获取对应的商品信息
 async def get_products_data_orm(product_ids, db_session: Optional[AsyncSession] = None):
     async with AsyncSessionLocal() as db:
         try:
@@ -730,6 +841,80 @@ async def get_products_data_orm(product_ids, db_session: Optional[AsyncSession] 
             return product_data
         except Exception as e:
             logger.error(f"查询商品信息失败：{str(e)}")
+            return []
+
+
+
+
+# 1.2 传入商品id，传出真正可以售卖的商品
+async def get_products_data_orm_available(product_ids, db_session: Optional[AsyncSession] = None):
+    async with AsyncSessionLocal() as db:
+        try:
+            raw_sql = text("""
+                                SELECT 
+    id as product_id,
+    name as product_name,
+    price as product_price,
+    IFNULL(commission_cap / 100, 0) as top_commission,
+    mer_id as supplier_id,
+    category_id as category_id,
+    brand_id as brand_id,
+    gui_ge as gui_ge,
+    gui_ge_unit as gui_ge_unit,
+    stock as stock,
+    minimum_order as minimum_order
+FROM wzb_product
+WHERE 
+    id in :product_ids_value
+    AND audit_status IN (0, 2)
+    AND is_del = 0
+    AND is_recycle = 0
+    AND is_show = 1
+    AND stock >= minimum_order   
+                         """)
+            # 执行SQL：传入当前日期参数
+
+            result = await db.execute(
+                raw_sql,
+                {
+                    "product_ids_value": product_ids
+                }
+            )
+            product_data = [dict(row) for row in result.mappings()]
+
+            return product_data
+        except Exception as e:
+            logger.error(f"查询商品信息失败：{str(e)}")
+            return []
+        
+
+# 1.3 传入商品id，传出真正可以售卖的商品的地理位置信息
+async def get_products_data_orm_region_info(product_ids, db_session: Optional[AsyncSession] = None):
+    async with AsyncSessionLocal() as db:
+        try:
+            raw_sql = text("""
+                SELECT 
+    id as id, 
+    name as name, 
+    region_name as region_name
+FROM wzb_product
+WHERE 
+    id in :product_ids_value
+    AND audit_status IN (0, 2)
+    AND is_del = 0
+    AND is_recycle = 0
+    AND is_show = 1
+    AND stock >= minimum_order
+    AND (parent_id = 0 OR parent_id IS NULL)
+            """)
+            
+            result = await db.execute(
+                raw_sql,
+                {"product_ids_value": product_ids}
+            )
+            return [dict(row) for row in result.mappings()]
+        except Exception as e:
+            logger.error(f"get_products_data_orm_simple error: {str(e)}")
             return []
 
 

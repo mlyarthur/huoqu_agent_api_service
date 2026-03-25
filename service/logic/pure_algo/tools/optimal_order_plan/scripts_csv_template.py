@@ -744,6 +744,7 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
 
 
     try:
+        
         #首先检查plan_dict是否满足要求
         valid_result,reason = validate_template(plan_dict)
         plan_dict = transform_template(plan_dict)
@@ -771,6 +772,7 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
                 product_ids = [product["product_id"] 
                     for plan in plan_dict["content"] 
                     for product in plan["product"]]
+
                 valid_result,reason = check_ids_all(real_product_ids, product_ids)
                 if not valid_result:
                     return reason
@@ -868,6 +870,7 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
                         
                         if num_must_buy > 0:
                             for n in range(num_must_buy):
+                                
                                 success,optimal_plan=optimize_product_purchase(plan["product"], plan["user_budget"],plan["product_collection_constraint"])
                                 successes.append(success)
                                 if not success:
@@ -880,8 +883,9 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
                                     break
                         else:
                             success,optimal_plan=optimize_product_purchase(plan["product"], plan["user_budget"],plan["product_collection_constraint"])
-                        
+
                         if not success:
+                            
                             # # 不成功则直接不返回方案，直接报错的策略
                             # optimal_report += "\n" + optimal_plan + "\n\n"
 
@@ -893,9 +897,20 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
                                 plan_b['product'][i]['spend_upper_bound'] = plan['user_budget']
                                 plan_b['product'][i]['spend_lower_bound'] = 0
                             success,optimal_plan_b=optimize_product_purchase(plan_b["product"], plan_b["user_budget"],plan_b["product_collection_constraint"])
+                            
                             if not success:
-                                optimal_report += plan['product_plan']
-                                optimal_report += "\n" + optimal_plan + "\n\n"#真的成不了，那就原模原样告知之前的报错
+                                
+                                if all([plan_b["user_budget"] > item["supplier_mov"] + 5 for item in plan_b["product"]]):
+                                    optimal_report += plan['product_plan']
+                                    optimal_report += "\n" + optimal_plan + "\n\n"#真的成不了，那就原模原样告知之前的报错
+                                    
+                                else:
+                                    # 有商家的起送货值过高
+                                    supplier_id_with_high_mov = set([item["supplier_id"] for item in plan_b["product"] if plan_b["user_budget"] <= item["supplier_mov"] + 5])
+                                    optimal_report += plan['product_plan']
+                                    optimal_report += "\n" + f"注意，供应商{supplier_id_with_high_mov}的起送货值接近用户预算，无法满足最低起送条件，请选择其它供应商的产品。" + "\n\n"
+                                    
+                                
                             else:
                                 if "不合格，预算利用率低于" in format_optimization_result(optimal_plan_b):
                                     optimal_report += plan['product_plan']
@@ -947,7 +962,11 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
                     
                     
                     if not all(successes):
-                        optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。'''
+                        optimal_report += '''注意：
+（1）如果优化出的方案已经基本满足用户需求，没有重大的矛盾，则请严格按照优化出的方案为用户提供最终的订单，不要钻牛角尖，不用尽善尽美。
+（2）最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用
+（3）凡是优化出来的方案（除无解情况外），均满足供应商最小发货货值及预算要求，不需检查是否满足供应商最小发货货值及预算要求，直接返回给用户即可，禁止进行任何修改'''
+                        
                     
 
                     # 特别注意！如果预算利用度不足，可按照方案后的建议进行调整。
@@ -955,7 +974,10 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
                     # 可以通过调整optimal_order_plan工具参数中商品的"product_weight"比例、商品级别的购买预算上下限以及"must_buy"必买条件重新尝试一次！可以只必买方案中的用户需要的核心商品，对于不重要的商品"must_buy"设置为选买（False）！比如用户需要牛奶和方便面，而此时出现未满足约束条件的问题，则可以可以把方便面中的核心产品设置为True，牛奶中的核心产品设置为True，其它非核心产品设置为False，再次调用optimal_order_plan工具进行优化求解！不可以顾此失彼，只把方便面设置为True，而牛奶全设置为False了。
                     # 如果接受备选方案，并且备选方案和用户的需求并不完全对齐，比如用户需要方便面和牛奶，备选方案只提供了牛奶，则最终形成方案时需要和用户解释！'''
                     else:
-                        optimal_report += '''如果使用此工具优化得到的方案，注意最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用。'''
+                        optimal_report += '''注意：
+（1）如果优化出的方案已经基本满足用户需求，没有重大的矛盾，则请严格按照优化出的方案为用户提供最终的订单，不要钻牛角尖，不用尽善尽美。
+（2）最终的方案名称以及方案相关的描述性文本可能需要改变，因为该方案优化器可能会舍弃部分商品，导致原来的方案描述不再适用
+（3）凡是优化出来的方案（除无解情况外），均满足供应商最小发货货值及预算要求，不需检查是否满足供应商最小发货货值及预算要求，直接返回给用户即可，禁止进行任何修改'''
                     
                     # 检验方案差异性
                     check_result,check_report = check_plan_uniqueness(optimal_plan_list)
@@ -985,18 +1007,18 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
 # 回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
 
 
-# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:7<|tool_call_argument_begin|>{"content": [{"product_plan": "学生高频刚需四品类组合方案", "user_budget": 1000, "advantage": "覆盖方便面、碳酸饮料、纯牛奶、厨房清洁四大类，兼顾高性价比与起送门槛，全部商品均满足最小发货要求，预算100%用完", "product_template": ["product_id", "product_name", "product_weight", "product_priority", "product_cost", "must_buy"], "product": [[30, "五谷道场酸笋肥牛面", 0.9, 1.0, 14, true], [32, "今麦郎一袋半", 0.9, 0.95, 35, true], [5, "七喜柠檬味", 0.85, 0.9, 30, true], [7, "三元纯牛奶", 0.9, 0.95, 45, true], [162, "妈妈壹选洗洁精", 0.8, 0.85, 15, true], [73, "冰峰橙味汽水", 0.85, 0.8, 20, true], [40, "伊利纯牛奶", 0.9, 0.9, 48, true], [169, "威猛先生厨房重油污净", 0.8, 0.8, 12, true], [110, "可口可乐", 0.85, 0.75, 30, true], [39, "伊利纯牛奶", 0.9, 0.7, 48, true], [41, "伊利纯牛奶", 0.9, 0.65, 48, true], [420, "立白洗洁精", 0.8, 0.6, 15, true], [35, "今麦郎一袋半", 0.9, 0.55, 35, true], [33, "今麦郎一袋半", 0.9, 0.5, 35, true], [149, "天府可乐", 0.85, 0.45, 20, true], [213, "康师傅红烧牛肉面", 0.9, 0.4, 12, true], [37, "今麦郎一袋半", 0.9, 0.35, 35, true], [71, "农心辛拉面", 0.9, 0.3, 18, true], [70, "农心安城汤面", 0.9, 0.25, 16, true], [67, "养养牌冬阴功面", 0.9, 0.2, 18, true]], "product_collection_constraint": [{"constraint_name": "方便食品预算上限", "product_collection": [30, 32, 33, 35, 37, 67, 70, 71, 213], "collection_spend_budget": 300}, {"constraint_name": "碳酸饮料预算上限", "product_collection": [5, 73, 84, 110, 111, 149, 203, 214, 308, 309], "collection_spend_budget": 250}, {"constraint_name": "纯牛奶预算上限", "product_collection": [7, 39, 40, 41, 57, 58, 98, 255, 374, 375], "collection_spend_budget": 300}, {"constraint_name": "厨房清洁预算上限", "product_collection": [162, 169, 184, 253, 408, 420], "collection_spend_budget": 150}]}]}<|tool_call_end|>
-# '''
-# para_main = {"salesman_id":"127",
-#                 "session_id":"1",
-#                 "longitude":"117.227",
-#                 "latitude":"31.820",
-#                 "type":"salesperson"}
-# import asyncio
-# import re
-# pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-# match = re.search(pattern, aaa.strip(), re.DOTALL)
-# bbb = json.loads(match[1])
-# ccc = asyncio.run(optimal_order_plan_scripts(bbb,para_main))
-# print(ccc)
+aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{\"content\": [{\"product_plan\": \"经典怀旧组合方案\", \"user_budget\": 500, \"advantage\": \"包含老人熟悉的可口可乐、雪碧等经典品牌，大瓶装与小罐装搭配，满足不同饮用场景，预算利用率高\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[306, \"可口可乐汽水330ml*24罐经典罐易拉罐碳酸饮料\", 0.8, 1.0, 45.0, true], [309, \"可口可乐（Coca-Cola）汽水碳酸饮料500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [308, \"雪碧 Sprite 柠檬味 汽水 碳酸饮料 500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [447, \"可口可乐雪碧 Sprite柠檬味汽水碳酸饮料1.25L*12瓶/件\", 0.6, 0.8, 55.0, false]]}, {\"product_plan\": \"果味尝鲜组合方案\", \"user_budget\": 500, \"advantage\": \"引入华洋系列多种果味汽水（沙糖桔、橙味、荔枝等），口味丰富柔和，适合老年人尝试新口味，包装适中\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[343, \"358ml华洋汽水-沙糖桔味\", 0.8, 1.0, 70.0, true], [344, \"358ml华洋汽水-橙味\", 0.8, 1.0, 70.0, true], [345, \"358ml华洋汽水-荔枝味\", 0.7, 0.9, 70.0, false], [346, \"358ml华洋汽水-白桃樱花味\", 0.6, 0.8, 70.0, false], [938, \"1.538L华洋汽水-凤梨味\", 0.5, 0.7, 51.0, false]]}, {\"product_plan\": \"混合优选性价比方案\", \"user_budget\": 500, \"advantage\": \"结合经典品牌与特色果味饮料，兼顾老人熟悉度与新体验，大包装为主提升性价比，满足社区集体采购需求\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[306, \"可口可乐汽水330ml*24罐经典罐易拉罐碳酸饮料\", 0.8, 1.0, 45.0, true], [343, \"358ml华洋汽水-沙糖桔味\", 0.8, 1.0, 70.0, true], [309, \"可口可乐（Coca-Cola）汽水碳酸饮料500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [345, \"358ml华洋汽水-荔枝味\", 0.7, 0.9, 70.0, false], [447, \"可口可乐雪碧 Sprite柠檬味汽水碳酸饮料1.25L*12瓶/件\", 0.6, 0.8, 55.0, false]]}]}<|tool_call_end|>
+'''
+para_main = {"salesman_id":"145",
+                "session_id":"1",
+                "longitude":"117.227",
+                "latitude":"31.820",
+                "type":"salesperson"}
+import asyncio
+import re
+pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+match = re.search(pattern, aaa.strip(), re.DOTALL)
+bbb = json.loads(match[1])
+ccc = asyncio.run(optimal_order_plan_scripts(bbb,para_main))
+print(ccc)
 

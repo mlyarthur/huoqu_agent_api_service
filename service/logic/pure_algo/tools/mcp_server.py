@@ -18,8 +18,14 @@ import os
 import portalocker
 import asyncio
 
-# 先拿到二级分类的信息
-SECOND_CATEGORIES_INFO = asyncio.run(get_second_categories_text_id_and_name())
+# 先拿到二级分类的信息，完成后立即 dispose 引擎，避免临时 loop 的连接污染后续 anyio loop
+async def _init():
+    from db.database_async import async_engine
+    result = await get_second_categories_text_id_and_name()
+    await async_engine.dispose()
+    return result
+
+SECOND_CATEGORIES_INFO = asyncio.run(_init())
 
 
 # 创建 MCP 服务器实例
@@ -407,95 +413,113 @@ async def get_order_recorder(
         return f"查询出错: {str(e)}"
 
 
-# @mcp.tool(
-#     description=f'''【功能】通过sql语句查询数据库商品
-# 【调用时机】当需要按照客户需求查询数据库中的商品时，可以调用此工具
-# 【参数说明】
-# - sql_statement:str类型，直接用于sql数据库的查询语句。
-# 需要非常注意，你的sql语句一定要精准返回少量的商品（小于100个），不要大而广泛的返回商品
-# 【数据库结构说明】
-# 商品信息存储在wbz_product表中，你只能查看wzb_product表格，其余表格一律不准查询
-# wzb_product有以下字段，可以提供给你进行检索和筛选：
-# id：int类型，商品id
-# mer_id：int类型，商品所属的供应商的id
-# name：varchar类型，商品名称
-# category_id：int类型，商品的分类id，该id为商品的二级分类id
-# price：decimal类型，商品的价格
-# 【category_id的补充说明】
-# category_id和其对应的类别名称如下：
-# {SECOND_CATEGORIES_INFO}
-# 【需要你返回的关键字段】
-# 无论你的sql语句的筛选条件是什么，比如模糊匹配关键词和商品名称，请务必最终确保id（商品id）一定会返回，否则无法确认你想选择的商品是什么。
-# 【调用格式示例】
-# 工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
-# 用户: 我需要可口可乐的碳酸饮料
-# 回答: <|tool_call_begin|>functions.read_sql:num<|tool_call_argument_begin|>{{"sql_statement": "SELECT 
-#     id,
-#     name
-# FROM wzb_product
-# WHERE category_id = 568
-#   AND name LIKE '%可口可乐%'
-# ORDER BY 
-#     CASE 
-#         WHEN name = '可口可乐' THEN 1
-#         WHEN name LIKE '可口可乐%' THEN 2
-#         WHEN name LIKE '%可口可乐%' THEN 3
-#         ELSE 4
-#     END,
-#     id
-# LIMIT 10;"}}<|tool_call_end|>
-# ''',
-# exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
-# )
-# async def read_sql(
-#     sql_statement: Annotated[
-#         str, 
-#         Field(default=None, description="sql语句")
-#     ] = None,
-#     para_main: Optional[dict] = None
-# ) -> str:
-    
-#     try:
-#         output = await read_sql_script(sql_statement)
-#         return output
-#     except Exception as e:
-#         return f"查询出错: {str(e)}"
-
 @mcp.tool(
-    description='''【功能】向特定类别商品的商品管理员发出商品查询请求，该工具会将你的请求发送给特定分类的商品库管理员，并将管理员反馈的信息发送回你。
-【调用时机】当需要从数据库中查询商品信息的时候
+    description=f'''【功能】通过sql语句查询数据库商品
+【调用时机】当需要按照客户需求查询数据库中的商品时，可以调用此工具
 【参数说明】
-- requirements: 需求列表，每个分类有一个专有的管理员，该列表中每一个元素都为一个形如{"category_level":类别等级（一级分类为"1"，二级分类为"2"）,"category":商品类别名称,"content":查询需求}的字典，该工具可以一次性最多向5个仓库管理员发送信息，尽可能一次调用工具就把所有想询问的信息都发送出去。并且，你所发送的需求需要尽可能清晰！需要明确指明商品面向的人群和你想让仓库管理员返回的商品种类的数目。
-【调用格式示例】
-工具调用格式为<|tool_call_begin|>functions.call_store_keeper:num<|tool_call_argument_begin|>需求列表<|tool_call_end|>，调用示例如下：
-场景: 需要查看纯牛奶的主要品牌有哪些，并需要各品牌商品的价格区间
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"纯牛奶","content":"为我查询平台上有哪些品牌的牛奶商品，并告诉我各个品牌的价格区间"}]}<|tool_call_end|>
-场景: 需要查看酸奶分类中的商品
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"酸奶","content":"为我返回一份包含10件酸奶商品的商品清单"}]}<|tool_call_end|>
-场景: 同时需要多种商品信息，需要调查草本凉茶的主要品牌、调查牛奶的品牌以及各品牌的价格区间，同时需要十种“统一”品牌的方便面产品
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"草本植物凉茶","content":"为我查询凉茶的主要品牌"},{"category_level":"1","category":"冷饮冻食","content":"为我查询牛奶的各个品牌的价格区间"},{"category_level":"1","category":"方便速食","content":"为我返回十个不同类型的“统一”牌的方便面产品"}]}<|tool_call_end|>
-场景：用户的预算较高（2000），用户购买方便食品，需要管理员返回更多的商品清单
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"1","category":"方便速食","content":"为我返回30种主流的方便食品的商品清单，包含主流品牌的主流口味，以辅助我构建2000元的订单方案"}]}<|tool_call_end|>
-场景：你也不知道目标商品可能会在哪一个分类中，需要从全体商品中进行查询，此时把"category_level"和"category"参数设置为空字符串即可
-工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"","category":"","content":商品查询请求}]}<|tool_call_end|>
+- sql_statement:str类型，直接用于sql数据库的查询语句。
+需要非常注意，你的sql语句一定要精准返回少量的商品（小于100个），不要大而广泛的返回商品
+【数据库结构说明】
+商品信息存储在wbz_product表中，你只能查看wzb_product表格，其余表格一律不准查询
+wzb_product有以下字段，可以提供给你进行检索和筛选：
+id：int类型，商品id
+mer_id：int类型，商品所属的供应商的id
+name：varchar类型，商品名称
+category_id：int类型，商品的分类id，该id为商品的二级分类id
+price：decimal类型，商品的价格
+gui_ge：商品的规格，比如规格为12瓶，则此处为12
+gui_ge_unit：规格的单位，比如规格为12瓶，则此处为瓶
+is_del：int类型，商品有没有被删除，1代表被删除，其它代表未被删除，被删除的商品不应该被检索返回
+is_show：int类型，商品有没有被放到货架上，1代表已经上架了，只有被放到货架上的商品才能被检索返回
+audit_status：int类型，审核状态，0代表无需审核，2代表审核成功，只有为0或者为2的商品才能返回
+is_recycle：int类型，是否为回收站商品，1代表是，0代表否，只有为0的非回收站商品才能返回
+stock：int类型，商品的库存件数
+minimum_order：最小订购件数，只有stock >= minimum_order的商品才能被返回
 
-务必注意！所有的类别名称和类别的等级，请务必严格遵循数据库中真实存在的类别，比如，用户需要零食，不能直接搜索"零食"类别，因为数据库中没有"零食"分类，此时应该探索和零食相关的真实存在的类别。
+【category_id的补充说明】
+category_id和其对应的类别名称如下：
+{SECOND_CATEGORIES_INFO}
+【需要你返回的关键字段】
+无论你的sql语句的筛选条件是什么，比如模糊匹配关键词和商品名称，请务必最终确保id（商品id）一定会返回，否则无法确认你想选择的商品是什么。
+【调用格式示例】
+工具调用格式为<|tool_call_begin|>functions.工具名称:num<|tool_call_argument_begin|>参数字典<|tool_call_end|>，调用示例如下：
+用户: 我需要可口可乐的碳酸饮料
+回答: <|tool_call_begin|>functions.read_sql:num<|tool_call_argument_begin|>{{"sql_statement": "SELECT 
+    id,
+    name
+FROM wzb_product
+WHERE category_id = 568
+  AND name LIKE '%可口可乐%'
+  AND audit_status IN (0, 2)
+  AND is_del = 0
+  AND is_recycle = 0
+  AND is_show = 1
+  AND stock >= minimum_order
+ORDER BY 
+    CASE 
+        WHEN name = '可口可乐' THEN 1
+        WHEN name LIKE '可口可乐%' THEN 2
+        WHEN name LIKE '%可口可乐%' THEN 3
+        ELSE 4
+    END,
+    id
+LIMIT 10;"}}<|tool_call_end|>
+注意事项：
+（1）考虑到返回商品数目不能无限多，如果你返回的商品数目大于某一个阈值，我们将会进行截断。
+（2）你所找到的商品还会额外经过一层过滤，过滤掉销售范围无法触达的商品，所以，你的sql语句最好返回冗余数目的商品，sql语句中返回的商品数目最好为预期数目的两倍左右。
+（3）由于数据库中的商品大多按箱/大件为单位进行售卖，如果用户需要你过滤单价低于某个数值的商品，你需要考虑规格。因为如果只根据价格进行过滤，很可能把大件比较贵，但是单价便宜的商品舍去了。
 ''',
 exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
 )
-async def call_store_keeper(
-    requirements: Annotated[
-        List[dict], 
-        Field(description="调用仓库管理员的需求的列表，最多支持同时对五个商品类别的仓库管理员发出需求")
-    ],
-    para_main: dict = None # 重要：被排除的参数必须提供默认值
+async def read_sql(
+    sql_statement: Annotated[
+        str, 
+        Field(default=None, description="sql语句")
+    ] = None,
+    para_main: Optional[dict] = None
 ) -> str:
-
+    
     try:
-        output = await call_store_keeper_scripts(requirements,para_main)
+        output = await read_sql_script(sql_statement,para_main)
         return output
     except Exception as e:
         return f"查询出错: {str(e)}"
+
+# @mcp.tool(
+#     description='''【功能】向特定类别商品的商品管理员发出商品查询请求，该工具会将你的请求发送给特定分类的商品库管理员，并将管理员反馈的信息发送回你。
+# 【调用时机】当需要从数据库中查询商品信息的时候
+# 【参数说明】
+# - requirements: 需求列表，每个分类有一个专有的管理员，该列表中每一个元素都为一个形如{"category_level":类别等级（一级分类为"1"，二级分类为"2"）,"category":商品类别名称,"content":查询需求}的字典，该工具可以一次性最多向5个仓库管理员发送信息，尽可能一次调用工具就把所有想询问的信息都发送出去。并且，你所发送的需求需要尽可能清晰！需要明确指明商品面向的人群和你想让仓库管理员返回的商品种类的数目。
+# 【调用格式示例】
+# 工具调用格式为<|tool_call_begin|>functions.call_store_keeper:num<|tool_call_argument_begin|>需求列表<|tool_call_end|>，调用示例如下：
+# 场景: 需要查看纯牛奶的主要品牌有哪些，并需要各品牌商品的价格区间
+# 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"纯牛奶","content":"为我查询平台上有哪些品牌的牛奶商品，并告诉我各个品牌的价格区间"}]}<|tool_call_end|>
+# 场景: 需要查看酸奶分类中的商品
+# 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"酸奶","content":"为我返回一份包含10件酸奶商品的商品清单"}]}<|tool_call_end|>
+# 场景: 同时需要多种商品信息，需要调查草本凉茶的主要品牌、调查牛奶的品牌以及各品牌的价格区间，同时需要十种“统一”品牌的方便面产品
+# 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"2","category":"草本植物凉茶","content":"为我查询凉茶的主要品牌"},{"category_level":"1","category":"冷饮冻食","content":"为我查询牛奶的各个品牌的价格区间"},{"category_level":"1","category":"方便速食","content":"为我返回十个不同类型的“统一”牌的方便面产品"}]}<|tool_call_end|>
+# 场景：用户的预算较高（2000），用户购买方便食品，需要管理员返回更多的商品清单
+# 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"1","category":"方便速食","content":"为我返回30种主流的方便食品的商品清单，包含主流品牌的主流口味，以辅助我构建2000元的订单方案"}]}<|tool_call_end|>
+# 场景：你也不知道目标商品可能会在哪一个分类中，需要从全体商品中进行查询，此时把"category_level"和"category"参数设置为空字符串即可
+# 工具调用: <|tool_call_begin|>functions.search_event:num<|tool_call_argument_begin|>{"requirements":[{"category_level":"","category":"","content":商品查询请求}]}<|tool_call_end|>
+
+# 务必注意！所有的类别名称和类别的等级，请务必严格遵循数据库中真实存在的类别，比如，用户需要零食，不能直接搜索"零食"类别，因为数据库中没有"零食"分类，此时应该探索和零食相关的真实存在的类别。
+# ''',
+# exclude_args=["para_main"]  # 关键：明确告知 FastMCP 隐藏此参数
+# )
+# async def call_store_keeper(
+#     requirements: Annotated[
+#         List[dict], 
+#         Field(description="调用仓库管理员的需求的列表，最多支持同时对五个商品类别的仓库管理员发出需求")
+#     ],
+#     para_main: dict = None # 重要：被排除的参数必须提供默认值
+# ) -> str:
+
+#     try:
+#         output = await call_store_keeper_scripts(requirements,para_main)
+#         return output
+#     except Exception as e:
+#         return f"查询出错: {str(e)}"
 
 
 

@@ -9,11 +9,11 @@ url_database_port: 12345
 
 url_server: "http://localhost:8004/sse"
 memory_url: "http://localhost:8010"
-base_url: "https://api.kuai.host/v1/"
-api_key: "sk-VUCFDm1RSwrv1MnyfyfEPB4EsLFo2ZBwRqsHCHTtX3OgJz3Q" 
+base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+api_key: "sk-45083c4f1d06473292d259996036fa06"
 base_url_for_subagent: "https://api.kuai.host/v1/"
 api_key_for_subagent: "sk-7ueziZWK7rSO8eg80AbFdZmLUJVTE18c1uxvgGFQJYPozeFW"
-model: 'gpt-4.1'
+model: 'qwen3.5-plus'
 model_for_memory_system: 'qwen3-14b'
 model_for_store_keeper: 'qwen3-14b'
 
@@ -50,3 +50,9 @@ personal_memory_path: 'service/logic/memory_data_base/personal_memory/'
 embeding_model_path: '/home/wangyuhang/model/all-MiniLM-L6-v2'
 
 distance_threshold_of_request_for_position_information: 0.2
+
+
+# sql语句检索商品时的截断参数
+cutoff_sql: 100
+cutoff_recon: 50
+

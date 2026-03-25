@@ -763,7 +763,6 @@ agent的回答：
                 messages = self.load_message()
                 logger.info(response)
                 
-
                 #开始工具调用循环
                 for round in range(max_round):
                     chat_data = await self.chat(context_path=context_path, response=response,salesman_id=salesman_id,session_id=session_id)
@@ -775,9 +774,9 @@ agent的回答：
                     if chat_data["data"]["reasoning"]["stage"] in ["3","4"]:
                         break  # 或者 break 跳出 async for 循环
 
-                    if round == max_round - 1:
+                    if round == max_round - 1 or self.prompt_tokens > 150000 or self.completion_tokens > 5000:
                         n_try = 0
-                        n_try_max = 5
+                        n_try_max = 3
                         while n_try <= n_try_max:
                             n_try += 1
                             if n_try > n_try_max:
@@ -871,7 +870,8 @@ agent的回答：
         '''
         在第一次对话既没有调用工具、又没有出现结束标志、又没有给出方案的时候，识别其是不是需要返回给用户进行展示的内容。
         '''
-        messages = [item for item in messages if item["role"] != "system"]
+        messages = [item for item in messages if item["role"] != "system" and item["position"] in ["query","response"]]
+        
         messages.append({"role": "system", "content": self.system_prompt_of_intent_recognization + "\n\n" + self.memories})
 
         n_try_max = 5
@@ -1045,7 +1045,7 @@ agent的回答：
             else:
                 summary_in_messages = [item for item in self.messages if item["position"] == "summary"]
                 if len(summary_in_messages) == 0:# 意味着短期记忆被总结好了，但是目前内存中的上下文还是没有总结短期记忆的，此时加上短期记忆再保存
-                    self.messages = summary_in_file[0] + self.messages
+                    self.messages = [summary_in_file[0]] + self.messages
                     with open(self.history_path, 'w', encoding='utf-8') as f:
                         portalocker.lock(f, portalocker.LOCK_EX)
                         json.dump(self.messages, f, ensure_ascii=False, indent=2)
@@ -2010,7 +2010,7 @@ async def check_product_plan_simple(plan_json: List[Dict],para_main) -> Tuple[bo
         # 检查供应商最小货值，汇总问题
         supplier_issues = []
         for supplier_id, stats in supplier_stats.items():
-            if stats['total_value'] < stats['min_value']:
+            if stats['total_value'] < stats['min_value'] - 1e-9:
                 short_value = stats['min_value'] - stats['total_value']
                 avg_short = short_value / len(stats['products'])
                 
