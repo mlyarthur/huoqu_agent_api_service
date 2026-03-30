@@ -85,13 +85,8 @@ async def read_sql(sql_code):
 
 
 
-
-
-
-
-
 def main():
-    result_list = asyncio.run(read_sql("SELECT id, name, price FROM wzb_product WHERE category_id IN (595,591,594,592,593,568,590,588,641,589) ORDER BY price ASC LIMIT 30;"))
+    result_list = asyncio.run(read_sql("SELECT id, name, price, gui_ge, gui_ge_unit, stock, minimum_order FROM wzb_product WHERE category_id = 568 AND audit_status IN (0, 2) AND is_del = 0 AND is_recycle = 0 AND is_show = 1 AND stock >= minimum_order LIMIT 20;"))
     print(result_list)
 
 if __name__ == "__main__":

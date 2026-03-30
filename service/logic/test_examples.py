@@ -73,6 +73,8 @@
 
 TEST_EXAMPLE = [
     {"salesman_id":"145","longitude":"117.3098","latitude":"31.7950",
+     "keyword":"帮我查询下平台有哪些碳酸饮料"},
+    {"salesman_id":"145","longitude":"117.3098","latitude":"31.7950",
      "keyword":"我需要碳酸饮料，预算500元，需要三个方案，这附近主要是老人，在老年社区"},
     {"salesman_id":"145","longitude":"117.3098","latitude":"31.7950",
      "keyword":"再帮我给每个方案加一些零食进去吧，预算可以上调到1000元"},
