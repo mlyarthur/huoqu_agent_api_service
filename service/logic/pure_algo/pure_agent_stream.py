@@ -33,6 +33,7 @@ from service.logic.pure_algo.utils.safe_deal_json import safe_read_json
 import httpcore
 from service.logic.pure_algo.memories.memory_retrieve_requests import send_memory_retrieve_requessts
 from service.logic.pure_algo.utils.get_product_data import get_product_data_use_ids_rough,get_product_data_use_ids_comprehensive
+from service.logic.pure_algo.utils.get_date_and_position import get_postion_and_data
 import time
 CONFIG = load_config()
 
@@ -685,6 +686,9 @@ agent的回答：
             
     
     async def multi_chat(self, user_input: str, context_path:str,longitude:str,latitude:str,salesman_id:str,session_id:str,max_round=5) -> str:
+        # 获取地理位置与时间信息
+        user_input = get_postion_and_data(user_input,latitude,longitude)
+
         try:
             # 首先确认是否存在商品分类信息提取错误的提示，如果存在，直接返回错误信息并结束对话
             if "商品分类信息提取错误" in self.system_prompt_hq:

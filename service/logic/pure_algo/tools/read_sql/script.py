@@ -139,6 +139,7 @@ async def read_sql_script(sql_code,para_main):
         # 使用pandas读取数据，单独捕获SQL语法错误
         try:
             result_data = pd.read_sql(sql_code, connection)
+            
         except Exception as sql_e:
             return f"SQL语句执行报错，请检查sql语句的语法：{str(sql_e)}"
         # 确认id被返回了
@@ -163,6 +164,7 @@ async def read_sql_script(sql_code,para_main):
             pass
         # 除去非业务员区域的商品
         target_region = await safe_query(get_salesman_region_orm,para_main["salesman_id"])
+
         result_data = result_data[
             result_data['region_name'].apply(
                 lambda x: target_region in eval(x) if isinstance(eval(x), list) else False
@@ -261,7 +263,7 @@ def main():
     # result_list = asyncio.run(read_sql_script("SELECT id, name, price, gui_ge, gui_ge_unit FROM wzb_product WHERE category_id = 568 AND audit_status IN (0, 2) AND is_del = 0 AND is_recycle = 0 AND is_show = 1 AND stock >= minimum_order ORDER BY price ASC LIMIT 20;",para_main))
     # print(result_list)
 
-    result_list = asyncio.run(read_sql_script("SELECT id, name, price, gui_ge, gui_ge_unit FROM wzb_product WHERE category_id = 568 AND audit_status IN (0, 2) AND is_del = 0 AND is_recycle = 0 AND is_show = 1 AND stock >= minimum_order ORDER BY price ASC LIMIT 30;",para_main))
+    result_list = asyncio.run(read_sql_script("SELECT id, name, price, gui_ge, gui_ge_unit, stock, minimum_order FROM wzb_product WHERE category_id = 568 AND audit_status IN (0, 2) AND is_del = 0 AND is_recycle = 0 AND is_show = 1 AND stock >= minimum_order LIMIT 20;",para_main))
     print(result_list)
     
 if __name__ == "__main__":
