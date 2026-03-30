@@ -46,7 +46,8 @@ def get_tool_roles():
             try:
                 # 安全读取JSON内容
                 context = json.load(f)
-                return context
+                print(type(context))
+                return json.dumps(context, ensure_ascii=False, indent=2)
             finally:
                 # 确保锁被释放[1](@ref)
                 portalocker.unlock(f)

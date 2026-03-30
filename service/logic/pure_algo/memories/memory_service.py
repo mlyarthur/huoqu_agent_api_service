@@ -1,4 +1,6 @@
 # memory_service.py
+import sys
+
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 import uvicorn
@@ -198,10 +200,15 @@ async def root():
     return {"message": "记忆提取服务运行中", "status": "healthy"}
 
 if __name__ == "__main__":
+    # 每个worker会创建多个连接，4个workers可能超过限制
+    workers = 1 if sys.platform == 'win32' else 4
     uvicorn.run(
         "memory_service:app",
         host="0.0.0.0",
         port=8010,
-        reload=False,  # 开发环境热重载
-        log_level="info"
-    )
+        workers=workers,  # Windows下使用单进程，Linux下使用多进程
+        # loop="uvloop",  # Windows不支持uvloop，使用默认事件循环
+        reload=False,  # 生产模式关闭热重载
+        limit_concurrency=1000,  # 限制并发连接数
+        timeout_keep_alive=30  # 保持连接超时时间
+     )

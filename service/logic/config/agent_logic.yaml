@@ -47,7 +47,7 @@ n_loop_for_long_memory_extract: 3
 positional_memory_path: 'service/logic/memory_data_base/positional_memory/'
 personal_memory_path: 'service/logic/memory_data_base/personal_memory/'
 
-embeding_model_path: '/home/wangyuhang/model/all-MiniLM-L6-v2'
+embeding_model_path: 'all-MiniLM-L6-v2'
 
 distance_threshold_of_request_for_position_information: 0.2
 

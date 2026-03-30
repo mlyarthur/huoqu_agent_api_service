@@ -1005,20 +1005,20 @@ async def optimal_order_plan_scripts(plan_dict,para_main):
 # 假设工具调用格式为 {"tool": "工具名", "arguments": 参数字典}，则调用示例如下：
 # 历史上下文: 难以直接给出实际可以发货的订单或者用户的需求比较复杂
 # 回答: <|tool_calls_section_begin|><|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{"content":json文件}<|tool_call_end|><|tool_calls_section_end|>'''
-
-
-aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{\"content\": [{\"product_plan\": \"经典怀旧组合方案\", \"user_budget\": 500, \"advantage\": \"包含老人熟悉的可口可乐、雪碧等经典品牌，大瓶装与小罐装搭配，满足不同饮用场景，预算利用率高\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[306, \"可口可乐汽水330ml*24罐经典罐易拉罐碳酸饮料\", 0.8, 1.0, 45.0, true], [309, \"可口可乐（Coca-Cola）汽水碳酸饮料500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [308, \"雪碧 Sprite 柠檬味 汽水 碳酸饮料 500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [447, \"可口可乐雪碧 Sprite柠檬味汽水碳酸饮料1.25L*12瓶/件\", 0.6, 0.8, 55.0, false]]}, {\"product_plan\": \"果味尝鲜组合方案\", \"user_budget\": 500, \"advantage\": \"引入华洋系列多种果味汽水（沙糖桔、橙味、荔枝等），口味丰富柔和，适合老年人尝试新口味，包装适中\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[343, \"358ml华洋汽水-沙糖桔味\", 0.8, 1.0, 70.0, true], [344, \"358ml华洋汽水-橙味\", 0.8, 1.0, 70.0, true], [345, \"358ml华洋汽水-荔枝味\", 0.7, 0.9, 70.0, false], [346, \"358ml华洋汽水-白桃樱花味\", 0.6, 0.8, 70.0, false], [938, \"1.538L华洋汽水-凤梨味\", 0.5, 0.7, 51.0, false]]}, {\"product_plan\": \"混合优选性价比方案\", \"user_budget\": 500, \"advantage\": \"结合经典品牌与特色果味饮料，兼顾老人熟悉度与新体验，大包装为主提升性价比，满足社区集体采购需求\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[306, \"可口可乐汽水330ml*24罐经典罐易拉罐碳酸饮料\", 0.8, 1.0, 45.0, true], [343, \"358ml华洋汽水-沙糖桔味\", 0.8, 1.0, 70.0, true], [309, \"可口可乐（Coca-Cola）汽水碳酸饮料500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [345, \"358ml华洋汽水-荔枝味\", 0.7, 0.9, 70.0, false], [447, \"可口可乐雪碧 Sprite柠檬味汽水碳酸饮料1.25L*12瓶/件\", 0.6, 0.8, 55.0, false]]}]}<|tool_call_end|>
-'''
-para_main = {"salesman_id":"145",
-                "session_id":"1",
-                "longitude":"117.227",
-                "latitude":"31.820",
-                "type":"salesperson"}
-import asyncio
-import re
-pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
-match = re.search(pattern, aaa.strip(), re.DOTALL)
-bbb = json.loads(match[1])
-ccc = asyncio.run(optimal_order_plan_scripts(bbb,para_main))
-print(ccc)
+#
+#
+# aaa = '''<|tool_call_begin|>functions.optimal_order_plan:num<|tool_call_argument_begin|>{\"content\": [{\"product_plan\": \"经典怀旧组合方案\", \"user_budget\": 500, \"advantage\": \"包含老人熟悉的可口可乐、雪碧等经典品牌，大瓶装与小罐装搭配，满足不同饮用场景，预算利用率高\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[306, \"可口可乐汽水330ml*24罐经典罐易拉罐碳酸饮料\", 0.8, 1.0, 45.0, true], [309, \"可口可乐（Coca-Cola）汽水碳酸饮料500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [308, \"雪碧 Sprite 柠檬味 汽水 碳酸饮料 500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [447, \"可口可乐雪碧 Sprite柠檬味汽水碳酸饮料1.25L*12瓶/件\", 0.6, 0.8, 55.0, false]]}, {\"product_plan\": \"果味尝鲜组合方案\", \"user_budget\": 500, \"advantage\": \"引入华洋系列多种果味汽水（沙糖桔、橙味、荔枝等），口味丰富柔和，适合老年人尝试新口味，包装适中\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[343, \"358ml华洋汽水-沙糖桔味\", 0.8, 1.0, 70.0, true], [344, \"358ml华洋汽水-橙味\", 0.8, 1.0, 70.0, true], [345, \"358ml华洋汽水-荔枝味\", 0.7, 0.9, 70.0, false], [346, \"358ml华洋汽水-白桃樱花味\", 0.6, 0.8, 70.0, false], [938, \"1.538L华洋汽水-凤梨味\", 0.5, 0.7, 51.0, false]]}, {\"product_plan\": \"混合优选性价比方案\", \"user_budget\": 500, \"advantage\": \"结合经典品牌与特色果味饮料，兼顾老人熟悉度与新体验，大包装为主提升性价比，满足社区集体采购需求\", \"product_template\": [\"product_id\", \"product_name\", \"product_weight\", \"product_priority\", \"product_cost\", \"must_buy\"], \"product\": [[306, \"可口可乐汽水330ml*24罐经典罐易拉罐碳酸饮料\", 0.8, 1.0, 45.0, true], [343, \"358ml华洋汽水-沙糖桔味\", 0.8, 1.0, 70.0, true], [309, \"可口可乐（Coca-Cola）汽水碳酸饮料500ml*24瓶/箱\", 0.7, 0.9, 53.0, false], [345, \"358ml华洋汽水-荔枝味\", 0.7, 0.9, 70.0, false], [447, \"可口可乐雪碧 Sprite柠檬味汽水碳酸饮料1.25L*12瓶/件\", 0.6, 0.8, 55.0, false]]}]}<|tool_call_end|>
+# '''
+# para_main = {"salesman_id":"145",
+#                 "session_id":"1",
+#                 "longitude":"117.227",
+#                 "latitude":"31.820",
+#                 "type":"salesperson"}
+# import asyncio
+# import re
+# pattern = r'<\|tool_call_argument_begin\|>(.*?)<\|tool_call_end\|>'
+# match = re.search(pattern, aaa.strip(), re.DOTALL)
+# bbb = json.loads(match[1])
+# ccc = asyncio.run(optimal_order_plan_scripts(bbb,para_main))
+# print(ccc)
 
