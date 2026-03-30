@@ -244,13 +244,9 @@ async def huoya_generate_products_agent(salesman_id, keyword):
 
 
 async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyword = "你好",longitude="111.111",latitude="22.222"):
-    #user_prompt = '''我需要牛奶，预算200元'''
-    #user_prompt = '''我需要牛奶，预算200元'''
+
     context_path = CONFIG["context_path"]
 
-
-    # if len(context) > 60:
-    #     context = context[-60:]
     
     #从数据库中获取类别的信息
     product_data = pd.read_csv(CONFIG["database_path"])
@@ -283,12 +279,6 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
         is_position_changed = is_position_changed
     )
 
-    # agent_hq = OpenAIAgent_HQ(
-    #     base_url="https://ark.cn-beijing.volces.com/api/v3",#https://api.lkeap.cloud.tencent.com/v1",
-    #     api_key="ac800847-3f4a-4d8d-9481-15bab06d47ea",
-    #     model="doubao-seed-1-6",
-    #     function_map=function_map
-    # )
     
     async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=15,longitude=longitude,latitude=latitude,salesman_id=salesman_id,session_id=session_id):
         yield result
@@ -318,9 +308,6 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
 
     with open(excution_save_path, 'w', encoding='utf-8') as f:
         json.dump(excution_data, f, indent=4, ensure_ascii=False)  # indent=4 表示使用4个空格缩进
-
-    
-
 
 
     return
