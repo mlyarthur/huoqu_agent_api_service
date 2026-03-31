@@ -1,26 +1,30 @@
 from typing import Optional, List
 from pydantic import BaseModel, Field
 
-# 定义业务员相关的查询参数模型
+# ===================== 货渠Agent请求参数模型 =====================
+# 用于 /huoqu_product_recommend 和 /huoya_product_recommend 等接口
+# FastAPI 会自动根据此模型校验请求体的 JSON 字段类型
 class HuoQuAgentsRequest(BaseModel):
 
-    # 搜索关键词
+    # 用户输入的搜索关键词/需求描述，如 "我需要方便面和碳酸饮料，预算5000元"
     keyword: Optional[str] = Field(
         None,
         description="业务员用户输入的提示词"
     )
 
-    # 业务员ID（字符串类型，可选，前端传参用 saleman_id）
+    # 业务员唯一标识，用于加载该业务员的历史上下文和记忆
     salesman_id: Optional[str] = Field(
         None,
         description="业务员ID（可选参数）"
     )
-    # 业务员经纬度-经度
+    # 业务员当前经度，用于位置变动检测和地理相关推荐
+    # 【注意】当前 huoqu_recommend_products_stream 视图层未将此字段传递给业务逻辑层，
+    # 业务逻辑层使用的是默认值 "111.111"。如需启用地理推荐功能，需要在视图层补充传参。
     salesman_longitude: Optional[float] = Field(
         None,
         description="业务员经纬度-经度"
     )
-    # 业务员经纬度-纬度
+    # 业务员当前纬度，同上，当前未被视图层传递
     salesman_latitude: Optional[float] = Field(
         None,
         description="业务员经纬度-纬度"

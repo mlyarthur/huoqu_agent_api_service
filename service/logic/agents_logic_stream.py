@@ -1,4 +1,5 @@
 from db.async_db_operations import get_recent_refund_data_orm, get_all_poi_data_orm
+from service.logic.pure_algo.pure_agent import *
 from utils.logger import logger
 import openai
 from typing import List, Dict, Any, Optional
@@ -244,11 +245,27 @@ async def huoya_generate_products_agent(salesman_id, keyword):
 
 
 async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyword = "你好",longitude="111.111",latitude="22.222"):
+    """
+    ===================== 货渠推荐核心业务逻辑（async generator） =====================
+    这是 /huoqu_product_recommend 接口的核心业务入口，以 async generator 形式逐步 yield 结果。
 
+    整体流程分为5个模块:
+      模块A: 加载商品分类数据（当前版本中加载后未直接使用，分类信息在Agent内部通过MCP/工具获取）
+      模块B: 位置变动检测 —— 判断业务员是否发生大范围移动，用于后续地理相关推荐
+      模块C: 初始化货渠Agent并执行多轮对话 —— 意图识别 -> 工具调用循环 -> 方案生成
+      模块D: 对话结束后保存历史 & 触发长短期记忆提取
+      模块E: 记录本次执行的token消耗和耗时数据，用于成本监控
+    ========================================================================
+    """
+
+    # ==================== 模块A: 加载商品分类数据 ====================
+    # 从配置文件指定的上下文路径中读取
     context_path = CONFIG["context_path"]
 
-    
-    #从数据库中获取类别的信息
+    # 【注意】以下代码从CSV加载了商品二级分类信息，构建了 all_second_category_result_string，
+    # 但在当前版本的 huoqu_generate_products_agent 中并未被后续代码使用。
+    # 分类信息已经在 OpenAIAgent_HQ 内部通过系统提示词/MCP工具获取。
+    # 这段代码可能是从旧版 huoya_generate_products_agent 中遗留的，可考虑移除。
     product_data = pd.read_csv(CONFIG["database_path"])
 
     all_second_category_ids = product_data["二级分类ID"].tolist()
@@ -258,18 +275,29 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
     all_second_category_formatted_parts = [f"类别id：{cid}，类别名称：{cname}" for cid, cname in zip(all_second_category_ids_set, all_second_category_names_set)]
     all_second_category_result_string = "；".join(all_second_category_formatted_parts) + "；"
     all_second_category_result_string = all_second_category_result_string[:-1]
+    # ==================== 模块A结束 ====================
 
 
-    #判断用户位置是否较历史出现大范围的移动
+    # ==================== 模块B: 位置变动检测 ====================
+    # 对比业务员当前经纬度与上一次对话时的经纬度，
+    # 如果移动距离超过阈值（配置项 distance_threshold_of_request_for_position_information），
+    # 则标记 is_position_changed=True，Agent 会在后续对话中获取新位置的附近信息（如周边事件）
     is_position_changed = get_is_position_changed(longitude=longitude,
                                      latitude=latitude,
                                      salesman_id=salesman_id,
                                      session_id=session_id)
+    # ==================== 模块B结束 ====================
 
+
+    # ==================== 模块C: 初始化Agent并执行多轮对话 ====================
     start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    # 初始化Agent[7](@ref)
+
+    # 初始化货渠Agent（OpenAIAgent_HQ），内部会:
+    #   - 配置LLM客户端（base_url/api_key/model来自配置文件）
+    #   - 注册工具: complete_task_and_directly_tell（文本回答）、complete_task_with_order（订单方案）、MCP工具等
+    #   - 加载系统提示词（含商品分类信息、工具使用策略、回答格式要求等）
     agent_hq = OpenAIAgent_HQ(
-        base_url=CONFIG['base_url'],#https://api.lkeap.cloud.tencent.com/v1",
+        base_url=CONFIG['base_url'],
         api_key=CONFIG['api_key'],
         model=CONFIG['model'],
         salesman_id = salesman_id,
@@ -279,24 +307,46 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
         is_position_changed = is_position_changed
     )
 
-    
+    # 执行多轮对话（最多15轮工具调用），agent_hq.multi_chat() 是一个 async generator，
+    # 内部流程:
+    #   1. 获取地理位置信息附加到用户输入
+    #   2. 加载MCP工具（远程数据库查询工具等）
+    #   3. 检索业务员的长短期记忆（历史偏好、购买习惯等）
+    #   4. 意图识别: 判断用户是需要"直接回答"(strategy_id=1)还是"查询数据库生成方案"(strategy_id=2)
+    #   5. 如果需要查数据库: 进入工具调用循环，Agent自主决定调用哪些工具、查询什么数据
+    #   6. 每个阶段 yield JSON 字符串，stage字段标识当前阶段:
+    #      stage="1" 思考中, stage="2" 工具调用/数据库查询中,
+    #      stage="3" 订单方案生成完成, stage="4" 文本回答完成
+    #   7. 超过token上限(prompt>150000 或 completion>5000)时强制总结输出
     async for result in agent_hq.multi_chat(user_input=keyword,context_path=context_path,max_round=15,longitude=longitude,latitude=latitude,salesman_id=salesman_id,session_id=session_id):
         yield result
-    
-    # 保存长期历史
-    agent_hq._save_history()
-    # 请求长短期记忆系统
-    send_memory_extract_requessts(salesman_id,session_id)
+    # ==================== 模块C结束 ====================
 
+
+    # ==================== 模块D: 保存历史 & 触发记忆提取 ====================
+    # 将本轮完整对话历史持久化到磁盘（JSON文件，路径含salesman_id和session_id）
+    agent_hq._save_history()
+
+    # 异步请求记忆提取服务，触发两个任务:
+    #   1. 长期记忆提取（long_memory_for_salesman）—— 提炼业务员的长期偏好和行为模式
+    #   2. 短期记忆提取（short_memory_for_salesman）—— 提取近期对话的关键信息
+    # 注意: 这里使用同步 requests.post 发送HTTP请求，仅触发任务，不等待完成
+    send_memory_extract_requessts(salesman_id,session_id)
+    # ==================== 模块D结束 ====================
+
+
+    # ==================== 模块E: 记录执行数据（成本与耗时监控） ====================
     end_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    # 收集本次对话的token消耗、耗时、使用模型等信息
     excution_data_new = {"prompt_tokens":agent_hq.prompt_tokens,
                      "completion_tokens":agent_hq.completion_tokens,
                      "salesman_id": salesman_id,
                      "start_time":start_time,
                      "end_time":end_time,
                      "model":CONFIG['model']}
-    
+
+    # 追加写入到执行数据文件（按 salesman_id + session_id 隔离）
     excution_save_path = CONFIG["context_path"] + f"/excution_data_{salesman_id}_{session_id}.json"
     if os.path.exists(excution_save_path):
         with open(excution_save_path, 'r', encoding='utf-8') as file:
@@ -307,8 +357,8 @@ async def huoqu_generate_products_agent(salesman_id = "1", session_id = "1",keyw
     excution_data.append(excution_data_new)
 
     with open(excution_save_path, 'w', encoding='utf-8') as f:
-        json.dump(excution_data, f, indent=4, ensure_ascii=False)  # indent=4 表示使用4个空格缩进
-
+        json.dump(excution_data, f, indent=4, ensure_ascii=False)
+    # ==================== 模块E结束 ====================
 
     return
 
